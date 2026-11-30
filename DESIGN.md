@@ -33,3 +33,12 @@ and repeated idle wake separately, cancel and later input, session ownership
 and shutdown, real replies through the public tool, transfers, and native
 lane lifecycle. Earlier one-shot stock TUI and ACP proofs establish useful
 mechanisms. The integrated product still needs those checks.
+
+The native smoke on AGY 1.5.18 identified a permission boundary. The MCP
+endpoint initialized and AGY called its tool, but requests for human approval
+were cancelled in the headless adapter. A caller can opt in to approving
+only the managed Sessionbus tool for one lane. The ACP child must identify
+the owned UUID and exact programmatic tool and offer allow_once. Missing,
+unknown, ambiguous and other requests still cancel. No global AGY policy
+changes or all-tools bypass are needed. A cancelled permission is visible
+in the Run outcome, even when AGY reports end_turn with no answer.

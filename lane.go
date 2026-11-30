@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +28,7 @@ var laneOptions = []host.ArgumentRule{
 	{Name: "--agent", TakesValue: true},
 	{Name: "--sandbox"},
 	{Name: "--disable-telemetry"},
+	{Name: "--allow-sessionbus"},
 }
 
 type lane struct {
@@ -42,6 +44,7 @@ type lane struct {
 	id, cwd         string
 	active          *laneRun
 	opened, closing bool
+	allowSessionbus bool
 	closeOnce       sync.Once
 	closeErr        error
 }
@@ -81,6 +84,7 @@ func (*lane) Hello(context.Context) (kit.HelloDescription, error) {
 			{Name: "--agent", Description: "Select a native AGY agent", TakesValue: true},
 			{Name: "--sandbox", Description: "Enable Antigravity's terminal sandbox"},
 			{Name: "--disable-telemetry", Description: "Disable native telemetry"},
+			{Name: "--allow-sessionbus", Description: "Approve the managed Sessionbus MCP tool when AGY asks for one-time permission"},
 		},
 	}, nil
 }
@@ -93,7 +97,22 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	if err != nil {
 		return result, err
 	}
-	args = append([]string{"acp", "--stdio"}, args...)
+	nativeArgs := []string{"acp", "--stdio"}
+	// Walk the validated argv by native option arity: a value that happens
+	// to look like our wrapper option is never treated as an approval.
+	for i := 0; i < len(args); i++ {
+		name, _, attached := strings.Cut(args[i], "=")
+		if name == "--allow-sessionbus" {
+			p.allowSessionbus = true
+			continue
+		}
+		nativeArgs = append(nativeArgs, args[i])
+		if !attached && (name == "--agent" || name == "--add-dir") {
+			i++
+			nativeArgs = append(nativeArgs, args[i])
+		}
+	}
+	args = nativeArgs
 	cwd := request.Open.Cwd
 	if cwd == "" {
 		cwd = "."

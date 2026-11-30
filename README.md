@@ -40,7 +40,11 @@ Select `agy-peer` in Sessionbus `describe` and `spawn`. The lane runs AGY's
 native ACP server with the same login. It registers after the Sessionbus
 MCP tool initializes. The SDK handles lane policies, retained results and
 acknowledgment. Native permission callbacks requiring human approval are
-cancelled in the headless lane. Use `describe` for accepted launch fields.
+cancelled in the headless lane by default. A caller may include
+`"--allow-sessionbus"` in `open.arguments` to approve only a native,
+one-time permission request for the managed Sessionbus tool. Other tool
+permissions follow the native policy and headless cancellation. Use
+`describe` for accepted launch fields.
 
 This is a development build. Consult [the design and verification
 status](DESIGN.md) for the native checks still required.

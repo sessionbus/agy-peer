@@ -26,6 +26,7 @@ type laneRun struct {
 	failure                     error
 	output                      strings.Builder
 	truncated                   bool
+	permissionDenied            bool
 	changed                     chan struct{}
 }
 
@@ -105,7 +106,7 @@ func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.
 			switch {
 			case r.reason == "cancelled":
 				result.Outcome = "interrupted"
-			case r.reason != "end_turn" || r.failure != nil:
+			case r.reason != "end_turn" || r.failure != nil || (r.permissionDenied && result.Result == ""):
 				result.Outcome = "failed"
 			}
 			err := r.failure
@@ -270,9 +271,51 @@ func (p *lane) receive(method string, raw json.RawMessage) {
 	r.output.WriteString(content.Text[:min(len(content.Text), available)])
 }
 
-func (p *lane) answer(method string, _ json.RawMessage) (*acpResponse, error) {
-	if method == "session/request_permission" {
-		return &acpResponse{Result: map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}}, nil
+const nativeSessionbusTool = "mcp_sessionbus_sessionbus"
+
+func (p *lane) answer(method string, raw json.RawMessage) (*acpResponse, error) {
+	if method != "session/request_permission" {
+		return nil, &acpError{Code: -32601, Message: fmt.Sprintf("Unsupported AGY ACP client request %q", method)}
 	}
-	return nil, &acpError{Code: -32601, Message: fmt.Sprintf("Unsupported AGY ACP client request %q", method)}
+	var request struct {
+		SessionID string `json:"sessionId"`
+		ToolCall  struct {
+			Name string `json:"name"`
+		} `json:"toolCall"`
+		Options []struct {
+			ID   string `json:"optionId"`
+			Kind string `json:"kind"`
+		} `json:"options"`
+	}
+	decoded := json.Unmarshal(raw, &request) == nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r := p.active
+	if decoded && r != nil && r.submitted && r.pending != 0 && !p.closing && !r.cancelled && !r.owner.Interrupted() &&
+		request.SessionID == p.id && p.allowSessionbus && request.ToolCall.Name == nativeSessionbusTool {
+		var selected string
+		count := 0
+		ids := map[string]bool{}
+		for _, option := range request.Options {
+			if ids[option.ID] {
+				// Reusing one ID for multiple decisions is ambiguous.
+				count = 2
+				break
+			}
+			ids[option.ID] = true
+			if option.Kind == "allow_once" {
+				selected = option.ID
+				count++
+			}
+		}
+		if count == 1 && selected != "" {
+			return &acpResponse{Result: map[string]any{"outcome": map[string]string{
+				"outcome": "selected", "optionId": selected,
+			}}}, nil
+		}
+	}
+	if r != nil {
+		r.permissionDenied = true
+	}
+	return &acpResponse{Result: map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}}, nil
 }
