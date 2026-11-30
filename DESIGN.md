@@ -19,8 +19,8 @@ AGY language-server credentials are used.
 
 A lane owns one AGY ACP child, one native UUID, an initialized Sessionbus
 MCP endpoint and one SDK Worker. Each Run waits for every ACP prompt that it
-admitted before settling. Active delivery writes a native steer only while
-the original prompt remains active at the serialized submission boundary.
+admitted before settling. Active delivery writes a native steer while the same
+Run has at least one admitted native prompt at the serialized submission boundary.
 A delivery that misses that boundary remains owned by the SDK/daemon.
 An uncertain write is never returned to the daemon for automatic replay.
 Cancellation is ordered against prompt writes and stops the native session.
@@ -32,7 +32,8 @@ Verification must cover launch and tool availability, live active delivery
 and repeated idle wake separately, cancel and later input, session ownership
 and shutdown, real replies through the public tool, transfers, and native
 lane lifecycle. Earlier one-shot stock TUI and ACP proofs establish useful
-mechanisms. The integrated product still needs those checks.
+mechanisms. The integrated product observations are recorded below with their
+build and native version. A full release matrix remains open.
 
 The native smoke on AGY 1.5.18 identified a permission boundary. The MCP
 endpoint initialized and AGY called its tool, but requests for human approval
@@ -107,7 +108,6 @@ An inbound file offer woke the original TUI and prompted AGY to call the
 configured Sessionbus MCP tool. The expanded native approval prompt showed
 the expected `transfer.accept` ID and fixture-only destination. The
 offer expired with zero bytes transferred while the approval was pending.
-A successful native TUI round trip remains unverified.
 
 ## Managed TUI tool approval
 
@@ -132,3 +132,50 @@ Inspection of the installed AGY 1.5.15 companion binary shows a separate merge
 for `permissions` that combines its three rule lists. The native permissions
 engine arbitrates allow, ask, and deny. The manual per-launch UMKA projection
 on AGY 1.5.20 passed both file transfers, with a byte-identical return.
+
+## Active-work verification on AGY 1.5.20
+
+The Sessionbus BUSY-MID contract requires a correction to affect the original
+task at its next supported native step. The live fixtures used two consecutive
+managed MCP waits. Each checkpoint gave the sender an opportunity to submit a
+fresh correction before the task finished. The native transcript and original
+Run output establish the order.
+
+- On `04c53d0`, the first lane correction changed the next checkpoint. The
+  second got `queued_for_next_turn` while that task still had work. The original
+  Run ended with `NO-SECOND-CORRECTION`, and the queued correction appeared in a
+  separate Run. The adapter gated delivery on the first ACP prompt's response
+  even while another admitted prompt still represented active work.
+- On `78d7aa5`, both lane corrections received `written` and changed the
+  original task. Lane `886bc78e-592e-4358-a003-de3c54120127` emitted a checkpoint
+  with the first correction, then the original `run-gvj2kyq612ad/1` ended with
+  both corrections. The native transcript places both inputs before its final
+  step. The same lane returned `cancelled` on a subsequent explicit interrupt,
+  handled an idle message without a separate Run request, and resumed with the
+  same native UUID and history.
+- On `78d7aa5` the stock terminal kept a single native conversation and acted
+  on each correction at the model invocation after its wait. Conversation
+  `44d3d98c-0860-4d9a-a096-fd9cd506d93f` recorded each correction immediately
+  before the changed planner step, with both in the original final reply. An
+  idle send then woke the terminal without input at its keyboard. It accepted
+  and returned a 71-byte file with byte equality verified on the sender. The
+  launch generated only its existing per-session MCP allowance, and the native
+  settings file retained the same checksum. This fixture supplied the managed
+  MCP argument shape after an earlier attempt stalled on invalid tool calls.
+
+The owner heartbeat also checks for queued input when the existing watcher
+becomes ready after Stop. The regression test delays the watcher until after
+Stop and verifies FIFO publication and a single handoff. The stock-terminal
+live test confirms ordinary idle wake. The late-ready race was tested locally.
+
+### Native ACP permission denial with a concurrent prompt
+
+An AGY 1.5.20 lane can stay pending when an already-admitted concurrent prompt
+is followed by denial of a native tool. In a direct ACP reproduction, the
+first request returned `end_turn`, the later permission request advertised a
+unique `reject_once`, and selecting it still left the concurrent request
+pending without a model step. AGY's log reported an idle session with one input
+outstanding. In the adapter fixture and direct native probe, one explicit
+interrupt yielded a correlated `cancelled` response. This recovery ends the
+task while the correction's consumption remains unverified. The adapter keeps
+normal permission handling and relies on native terminal responses.
