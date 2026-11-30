@@ -150,3 +150,43 @@ func writeOwner(t *testing.T, directory string) {
 		t.Fatal(err)
 	}
 }
+
+func TestRearmRetiresAnUncommittedListenerBeforeLateStart(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", testConversation)
+	o := &interactiveOwner{
+		directory: t.TempDir(), id: testConversation, peer: &kit.Peer{}, executable: "/test/agy-peer",
+	}
+	writeOwner(t, o.directory)
+	input := hookRequest{Event: "PreInvocation", Input: hookInput{ConversationID: testConversation}}
+	o.hook(input)
+	original := o.lease.path
+	o.retryAt = time.Now().Add(-time.Second)
+	if response := o.hook(input); !strings.Contains(encodeHook(t, response), "IsDaemon") {
+		t.Fatalf("expected a new daemon command, got %v", response)
+	}
+	if o.lease.path == original {
+		t.Fatal("replacement reused the original daemon's path")
+	}
+	if _, err := os.Stat(original); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("uncommitted daemon path was not retired: %v", err)
+	}
+	if err := RunWatcher(t.Context(), original, testConversation, &bytes.Buffer{}); err == nil {
+		t.Fatal("late watcher adopted a retired daemon path")
+	}
+}
+
+func TestNativeResumeSelectorsDoNotCountAsPrompts(t *testing.T) {
+	for _, flag := range []string{"--conversation", "--resume", "-r"} {
+		for _, args := range [][]string{{flag, testConversation}, {flag + "=" + testConversation}} {
+			if got := nativeConversation(args); got != testConversation {
+				t.Errorf("args %v expected native UUID, got %q", args, got)
+			}
+			if nativeHasPrompt(args) {
+				t.Errorf("args %v wrongly suppress the setup turn", args)
+			}
+		}
+		if !nativeHasPrompt([]string{flag, testConversation, "-i", "continue the current task"}) {
+			t.Errorf("explicit native prompt following %s was ignored", flag)
+		}
+	}
+}

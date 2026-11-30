@@ -42,3 +42,37 @@ the owned UUID and exact programmatic tool and offer allow_once. Missing,
 unknown, ambiguous and other requests still cancel. No global AGY policy
 changes or all-tools bypass are needed. A cancelled permission is visible
 in the Run outcome, even when AGY reports end_turn with no answer.
+
+Interactive native selection includes `--conversation`, `--resume`, and
+`-r`. Treat their following UUID as an option value. A selecting launch
+without a prompt therefore still arms the listener, and hooks for a
+different native conversation cannot claim that launch.
+
+## UMKA verification on 2026-11-30
+
+Permanent AGY 1.5.18 and Sessionbus 0.5.16 ran the reviewed development
+builds `4337d72` and `c16b335`. The installer and reinstall verified the
+actual binary hash and enabled native plugin. The initial lane returned
+a plain prompt, resumed its original UUID with history recall, cancelled a
+native turn and then accepted another prompt. The revised build sent a
+real Sessionbus message, moved a fixture file in both directions with the
+same SHA-256, and sent again after same-UUID resume with its lane option
+retained. A native lane used its MCP tool to spawn, start, wait for,
+acknowledge and forget a child lane. A separate Open applied plan mode and
+high reasoning effort. Completion notification and lane retirement were
+observed on a lane configured with automatic close.
+
+An offered file woke an idle AGY lane. A message submitted during a Tool
+Run changed the final reply in that Run. The native transcript showed the
+wait tool, its running result, the incoming envelope and the changed
+reply. That transcript does not expose a native task boundary, so it
+cannot settle whether AGY processed the message in the original active
+task or a successor. The earlier pure-text test completed the original
+numbered output before replying to the steer.
+
+The integrated stock TUI was blocked before launch by the test driver's
+AF_UNIX restriction. A private AF_UNIX probe returned EPERM while a
+pseudoterminal opened normally. Local tests cover delivery ownership,
+listener rearming, stale listeners and selection arguments. Native
+interactive launch, repeat wake, active delivery, native permissions,
+MCP scoping and session switch still require live acceptance.

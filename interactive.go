@@ -173,6 +173,7 @@ func nativeTakesValue(arg string) bool {
 		"--add-dir", "--agent", "--conversation", "--effort", "--input-format",
 		"--json-schema", "--log-file", "--mode", "--model", "--output-format",
 		"--print-timeout", "--project", "--settings", "-i", "--prompt-interactive",
+		"-r", "--resume",
 	}, arg)
 }
 
@@ -214,7 +215,7 @@ func nativeConversation(args []string) string {
 			i++
 			value = args[i]
 		}
-		if name == "--conversation" && nativeID.MatchString(value) {
+		if (name == "--conversation" || name == "--resume" || name == "-r") && nativeID.MatchString(value) {
 			return value
 		}
 	}
