@@ -91,10 +91,11 @@ func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.
 			return kit.TurnResult{}, err
 		}
 	}
+	var receiptErr error
 	if seed.Delivery != nil {
-		// The frame reached native stdin. Model consumption requires a
-		// separate observation or a native terminal result.
-		_ = owner.ReportDelivery(kit.DeliveryReceipt{Disposition: "written"}, nil)
+		// The frame reached native stdin. Even if its receipt cannot be sent,
+		// wait for the owned native prompt and never submit it again.
+		receiptErr = owner.ReportDelivery(kit.DeliveryReceipt{Disposition: "written"}, nil)
 	}
 	for {
 		p.mu.Lock()
@@ -109,6 +110,9 @@ func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.
 			}
 			err := r.failure
 			p.mu.Unlock()
+			if receiptErr != nil {
+				return kit.TurnResult{}, fmt.Errorf("native prompt was written but its delivery receipt failed: %w", receiptErr)
+			}
 			if result.NativeStopReason == "" {
 				return kit.TurnResult{}, err
 			}

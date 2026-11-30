@@ -328,6 +328,15 @@ func (o *interactiveOwner) readyLocked() bool {
 }
 
 func (o *interactiveOwner) armLocked() string {
+	if o.lease != nil {
+		// Only an unready, uncommitted lease can reach rearm. Retire it
+		// before publishing a new path, including when native starts it late.
+		if err := os.RemoveAll(o.lease.path); err != nil {
+			fmt.Fprintln(os.Stderr, "AGY Sessionbus listener cleanup:", err)
+			return ""
+		}
+		o.lease = nil
+	}
 	path, err := os.MkdirTemp(o.directory, "watch-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "AGY Sessionbus listener:", err)
