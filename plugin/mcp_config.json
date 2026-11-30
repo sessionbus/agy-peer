@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sessionbus": {
+      "command": "/bin/sh",
+      "args": ["${PLUGIN_ROOT}/scripts/entry", "__mcp"]
+    }
+  }
+}

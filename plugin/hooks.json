@@ -1,0 +1,16 @@
+{
+  "sessionbus-agy": {
+    "SessionStart": [
+      {"type": "command", "command": "./scripts/entry __hook SessionStart", "timeout": 8}
+    ],
+    "PreInvocation": [
+      {"type": "command", "command": "./scripts/entry __hook PreInvocation", "timeout": 8}
+    ],
+    "PostInvocation": [
+      {"type": "command", "command": "./scripts/entry __hook PostInvocation", "timeout": 8}
+    ],
+    "Stop": [
+      {"type": "command", "command": "./scripts/entry __hook Stop", "timeout": 8}
+    ]
+  }
+}

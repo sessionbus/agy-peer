@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+if [ "$#" != 1 ]; then
+    echo "Usage: $0 /path/to/built/agy-peer" >&2
+    exit 1
+fi
+repo=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
+native=${AGY_PEER_AGY_BIN:-agy}
+root=$HOME/.local/libexec/sessionbus/agy
+command -v "$native" >/dev/null
+"$native" plugin validate "$repo/plugin" --strict
+mkdir -p "$root" "$HOME/.local/bin"
+stage=$(mktemp "$root/.agy-peer.XXXXXX")
+trap 'rm -f "$stage"' EXIT
+install -m 755 "$1" "$stage"
+mv -f "$stage" "$root/agy-peer"
+ln -sfn "$root/agy-peer" "$HOME/.local/bin/agy-peer"
+"$native" plugin install "$repo/plugin"
+printf 'Installed %s\n' "$HOME/.local/bin/agy-peer"

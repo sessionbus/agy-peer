@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MIT
+
+package agy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	kit "github.com/antst/sessionbus/bus/sdk/go"
+	"github.com/sessionbus/peer-common/host"
+)
+
+const maxSteers = 16
+
+var errRunAlreadySettled = errors.New("AGY Run already settled")
+
+type laneRun struct {
+	owner                       *kit.Run
+	submitted, originalFinished bool
+	pending, steers             int
+	cancelled, admissionClosed  bool
+	reason                      string
+	failure                     error
+	output                      strings.Builder
+	truncated                   bool
+	changed                     chan struct{}
+}
+
+func (r *laneRun) signal() {
+	close(r.changed)
+	r.changed = make(chan struct{})
+}
+
+func promptParams(id, text string) map[string]any {
+	return map[string]any{"sessionId": id, "prompt": []map[string]string{{"type": "text", "text": text}}}
+}
+
+func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.TurnResult, error) {
+	var text string
+	if seed.Delivery != nil {
+		var err error
+		text, err = host.RenderNativeMessage(*seed.Delivery)
+		if err != nil {
+			return kit.TurnResult{}, errors.Join(err, owner.ReportDelivery(kit.DeliveryReceipt{Disposition: "rejected", Reason: "invalid_input"}, nil))
+		}
+	} else if seed.Text != nil {
+		text = *seed.Text
+	}
+	if strings.TrimSpace(text) == "" {
+		return kit.TurnResult{}, errors.New("AGY lane prompt is empty")
+	}
+	r := &laneRun{owner: owner, changed: make(chan struct{})}
+	p.mu.Lock()
+	if !p.opened || p.closing || p.active != nil {
+		p.mu.Unlock()
+		return kit.TurnResult{}, errors.New("AGY lane cannot start a Run")
+	}
+	client, id := p.client, p.id
+	p.active = r
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.active = nil
+		p.mu.Unlock()
+	}()
+
+	_, reply, err := client.begin(ctx, "session/prompt", promptParams(id, text), func() error {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		// An early interrupt cannot be sent ahead of the original prompt.
+		// It is ordered after this write through the same transport gate.
+		r.submitted, r.pending = true, 1
+		return nil
+	}, p.promptTerminal(r, true))
+	if err != nil {
+		if r.submitted {
+			client.fail(err)
+		}
+		if seed.Delivery != nil {
+			err = errors.Join(err, owner.ReportDelivery(kit.DeliveryReceipt{}, err))
+		}
+		return kit.TurnResult{}, err
+	}
+	p.releaseReply(client, reply)
+	owner.Admitted()
+	if owner.Interrupted() {
+		if err := p.Interrupt(ctx, owner); err != nil {
+			return kit.TurnResult{}, err
+		}
+	}
+	if seed.Delivery != nil {
+		// The frame reached native stdin. Model consumption requires a
+		// separate observation or a native terminal result.
+		_ = owner.ReportDelivery(kit.DeliveryReceipt{Disposition: "written"}, nil)
+	}
+	for {
+		p.mu.Lock()
+		if r.originalFinished && r.pending == 0 {
+			result := kit.TurnResult{Result: r.output.String(), Truncated: r.truncated, NativeStopReason: r.reason}
+			result.Outcome = "completed"
+			switch {
+			case r.reason == "cancelled":
+				result.Outcome = "interrupted"
+			case r.reason != "end_turn" || r.failure != nil:
+				result.Outcome = "failed"
+			}
+			err := r.failure
+			p.mu.Unlock()
+			if result.NativeStopReason == "" {
+				return kit.TurnResult{}, err
+			}
+			return result, nil
+		}
+		changed := r.changed
+		p.mu.Unlock()
+		select {
+		case <-changed:
+		case <-client.done:
+			// The reader may have consumed a terminal before EOF. Let that
+			// correlated terminal win over an already-closed transport.
+			p.mu.Lock()
+			finished := r.originalFinished && r.pending == 0
+			p.mu.Unlock()
+			if !finished {
+				return kit.TurnResult{}, client.failure()
+			}
+		case <-ctx.Done():
+			p.mu.Lock()
+			finished := r.originalFinished && r.pending == 0
+			p.mu.Unlock()
+			if !finished {
+				client.fail(ctx.Err())
+				return kit.TurnResult{}, ctx.Err()
+			}
+		}
+	}
+}
+
+func (p *lane) promptTerminal(r *laneRun, original bool) func(json.RawMessage, error) error {
+	return func(raw json.RawMessage, failure error) error {
+		var result struct {
+			StopReason string `json:"stopReason"`
+		}
+		if failure == nil && (json.Unmarshal(raw, &result) != nil || result.StopReason == "") {
+			failure = errors.New("AGY ACP prompt omitted its terminal stop reason")
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		r.pending--
+		if original {
+			r.originalFinished = true
+			if r.reason == "" {
+				r.reason = result.StopReason
+			}
+		}
+		if result.StopReason == "cancelled" || (!original && result.StopReason != "" && result.StopReason != "end_turn" && r.reason != "cancelled") {
+			r.reason = result.StopReason
+		}
+		r.failure = errors.Join(r.failure, failure)
+		r.signal()
+		return nil
+	}
+}
+
+func (p *lane) releaseReply(client *acpClient, reply <-chan acpReply) {
+	go func() {
+		got := <-reply
+		client.release(got.bytes)
+	}()
+}
+
+func (p *lane) Deliver(ctx context.Context, request kit.DeliveryRequest, owner *kit.Run) (kit.DeliveryReceipt, error) {
+	text, err := host.RenderNativeMessage(request)
+	if err != nil {
+		return kit.DeliveryReceipt{Disposition: "rejected", Reason: "invalid_input"}, nil
+	}
+	p.mu.Lock()
+	r, client, id := p.active, p.client, p.id
+	p.mu.Unlock()
+	if r == nil || r.owner != owner || owner == nil {
+		return kit.DeliveryReceipt{}, host.NotRunning()
+	}
+	_, reply, err := client.begin(ctx, "session/prompt", promptParams(id, text), func() error {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.active != r || !r.submitted || r.originalFinished || r.admissionClosed ||
+			r.cancelled || owner.Interrupted() || p.closing || r.steers >= maxSteers {
+			r.admissionClosed = true
+			return host.NotRunning()
+		}
+		r.steers++
+		r.pending++
+		return nil
+	}, p.promptTerminal(r, false))
+	if err != nil {
+		return kit.DeliveryReceipt{}, err
+	}
+	p.releaseReply(client, reply)
+	return kit.DeliveryReceipt{Disposition: "written"}, nil
+}
+
+func (p *lane) Interrupt(ctx context.Context, owner *kit.Run) error {
+	p.mu.Lock()
+	r, client, id := p.active, p.client, p.id
+	if r == nil || r.owner != owner || !r.submitted || r.pending == 0 || r.cancelled {
+		p.mu.Unlock()
+		return nil
+	}
+	r.cancelled = true
+	p.mu.Unlock()
+	err := client.send(ctx, map[string]any{
+		"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": id},
+	}, func() error {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.active != r || r.pending == 0 {
+			// The cancelled Run settled before reaching the native write
+			// boundary. This notification must not cancel its successor.
+			return errRunAlreadySettled
+		}
+		return nil
+	})
+	if errors.Is(err, errRunAlreadySettled) {
+		return nil
+	}
+	if err != nil {
+		client.fail(err)
+	}
+	return err
+}
+
+func (p *lane) receive(method string, raw json.RawMessage) {
+	if method != "session/update" {
+		return
+	}
+	var update struct {
+		SessionID string `json:"sessionId"`
+		Update    struct {
+			Kind    string          `json:"sessionUpdate"`
+			Content json.RawMessage `json:"content"`
+		} `json:"update"`
+	}
+	if json.Unmarshal(raw, &update) != nil || update.Update.Kind != "agent_message_chunk" {
+		return
+	}
+	var content struct{ Type, Text string }
+	if json.Unmarshal(update.Update.Content, &content) != nil || content.Type != "text" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r := p.active
+	if r == nil || !r.submitted || r.pending == 0 || update.SessionID != p.id || r.truncated {
+		return
+	}
+	available := maxACPFrame - r.output.Len()
+	if len(content.Text) > available {
+		for available > 0 && content.Text[available]&0xc0 == 0x80 {
+			available--
+		}
+		r.truncated = true
+	}
+	r.output.WriteString(content.Text[:min(len(content.Text), available)])
+}
+
+func (p *lane) answer(method string, _ json.RawMessage) (*acpResponse, error) {
+	if method == "session/request_permission" {
+		return &acpResponse{Result: map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}}, nil
+	}
+	return nil, &acpError{Code: -32601, Message: fmt.Sprintf("Unsupported AGY ACP client request %q", method)}
+}

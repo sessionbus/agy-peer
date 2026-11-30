@@ -1,0 +1,35 @@
+# AGY peer and lane boundaries
+
+The peer runs the user's stock Antigravity terminal with its existing login,
+settings and permissions. The launcher owns one private endpoint and one
+Sessionbus attachment for the native conversation identified by its hook.
+Native utility and print commands pass through. Ordinary AGY launches have
+no Sessionbus owner. The SDK owns reconnect, peer routing and transfers.
+
+The interactive owner accepts bounded FIFO input only when it has a live
+native admission path. At PreInvocation or PostInvocation it may hand off
+the oldest pending messages to the matching native conversation. At idle,
+the one-shot native daemon reads its private mailbox and exits, which makes
+AGY wake its own conversation with the daemon output. Both routes acquire
+ownership under the same lock. Once committed to a mailbox or hook response,
+an input is never retried. An uncommitted input stays pending across missed
+hook opportunities. A newly probed daemon allows subsequent idle messages.
+The adapter adds only the command mechanics for arming that daemon. No
+AGY language-server credentials are used.
+
+A lane owns one AGY ACP child, one native UUID, an initialized Sessionbus
+MCP endpoint and one SDK Worker. Each Run waits for every ACP prompt that it
+admitted before settling. Active delivery writes a native steer only while
+the original prompt remains active at the serialized submission boundary.
+A delivery that misses that boundary remains owned by the SDK/daemon.
+An uncertain write is never returned to the daemon for automatic replay.
+Cancellation is ordered against prompt writes and stops the native session.
+Transport loss yields an unavailable outcome when no native terminal was
+received. The Worker owns collection, acknowledgment, retirement and resume
+policy. Resume requests the same native UUID and never replays bus input.
+
+Verification must cover launch and tool availability, live active delivery
+and repeated idle wake separately, cancel and later input, session ownership
+and shutdown, real replies through the public tool, transfers, and native
+lane lifecycle. Earlier one-shot stock TUI and ACP proofs establish useful
+mechanisms. The integrated product still needs those checks.

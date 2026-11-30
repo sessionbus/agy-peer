@@ -1,0 +1,6 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "sessionbus-agy",
+  "version": "0.1.0",
+  "description": "Sessionbus for managed Antigravity CLI peers."
+}
