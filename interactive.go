@@ -97,6 +97,10 @@ func RunInteractive(ctx context.Context, args []string) error {
 		return err
 	}
 	defer os.RemoveAll(directory)
+	plan.Args, err = managedToolSettings(plan.Args, directory)
+	if err != nil {
+		return err
+	}
 	leaseCtx, stopLease := context.WithCancel(ctx)
 	ownerFile := filepath.Join(directory, "owner")
 	if err := os.WriteFile(ownerFile, nil, 0600); err != nil {
@@ -172,7 +176,7 @@ func nativeTakesValue(arg string) bool {
 	return slices.Contains([]string{
 		"--add-dir", "--agent", "--conversation", "--effort", "--input-format",
 		"--json-schema", "--log-file", "--mode", "--model", "--output-format",
-		"--print-timeout", "--project", "--settings", "-i", "--prompt-interactive",
+		"--print-timeout", "--project", "--settings", "-settings", "-i", "--prompt-interactive",
 		"-r", "--resume",
 	}, arg)
 }

@@ -70,9 +70,65 @@ cannot settle whether AGY processed the message in the original active
 task or a successor. The earlier pure-text test completed the original
 numbered output before replying to the steer.
 
-The integrated stock TUI was blocked before launch by the test driver's
-AF_UNIX restriction. A private AF_UNIX probe returned EPERM while a
-pseudoterminal opened normally. Local tests cover delivery ownership,
-listener rearming, stale listeners and selection arguments. Native
-interactive launch, repeat wake, active delivery, native permissions,
-MCP scoping and session switch still require live acceptance.
+The initial stock-TUI test driver was blocked before launch. Its private
+AF_UNIX socket probe returned EPERM while a pseudoterminal opened normally.
+Local tests cover delivery ownership, listener rearming, stale listeners
+and selection arguments.
+
+## Stock TUI verification on UMKA
+
+The authorized Codex test-driver lane ran without its sandbox. The installed
+peer was `a7b8dec` and the native TUI reported AGY `1.5.20`. AGY used its
+existing permission policy. The new fixture directory requested workspace
+trust. Relaunching from `/home/antst` let the native startup turn arm the
+listener under the existing trust settings.
+
+Two independent Sessionbus sends each woke the same idle stock TUI and
+produced the expected fresh assistant reply. After each reply, a different
+watcher published an advancing heartbeat and the terminal returned to idle.
+The sanitized screens are `idle-one-screen.sanitized.txt` and
+`idle-two-screen.sanitized.txt` in the UMKA fixture directory
+`/home/antst/agy-stock-accept-20261130-c21LO1QX`.
+
+An active-turn send was submitted while a separate stock TUI displayed
+`Generating` and got `queued_for_next_turn`. The original 600-line answer
+finished, then AGY replied to the queued message and returned to idle with
+an advancing watcher. The screen did not establish a native task boundary
+between the two replies. The busy fixture's peer and watcher retired on
+exit. Its evidence is in `busy-accept-evidence` under the fixture directory.
+
+A launch with `--resume` reconnected the same native conversation UUID
+and displayed its prior assistant reply. A new watcher reached ready. A
+Sessionbus send then woke the resumed terminal, elicited a fresh reply and
+rearmed the watcher. The resumed fixture retired on exit. Its evidence is
+in `busy-resume-evidence` under the fixture directory.
+
+An inbound file offer woke the original TUI and prompted AGY to call the
+configured Sessionbus MCP tool. The expanded native approval prompt showed
+the expected `transfer.accept` ID and fixture-only destination. The
+offer expired with zero bytes transferred while the approval was pending.
+A successful native TUI round trip remains unverified.
+
+## Managed TUI tool approval
+
+The managed launcher should approve the exact `sessionbus-agy_sessionbus/sessionbus`
+MCP tool for this native process. The stock TUI already receives offer notifications.
+The missing approval is at the subsequent MCP call, before Sessionbus can validate
+and execute `transfer.accept`. A native session-only `--settings` file enabled an
+actual tool call on UMKA without changes to the installed settings.
+
+The launch projection must preserve caller settings, other native approvals, and
+matching native ask or deny rules. Keep the existing plugin, endpoints, watcher,
+identity, transfer paths, retries, and lane behavior. There is no transport or queue
+change. Use a private settings file in the launch owner directory so the existing
+lifetime and cleanup cover startup failure, interrupts, and native exit. Concurrent
+launches own distinct files. Ordinary AGY, command passthrough, and shared settings
+stay outside this projection.
+
+The UMKA control showed that repeated native `--settings` flags take the last
+document. The launcher therefore composes one document using the last caller
+value, preserving sibling settings and the caller's existing permission lists.
+Inspection of the installed AGY 1.5.15 companion binary shows a separate merge
+for `permissions` that combines its three rule lists. The native permissions
+engine arbitrates allow, ask, and deny. The manual per-launch UMKA projection
+on AGY 1.5.20 passed both file transfers, with a byte-identical return.

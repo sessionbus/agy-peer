@@ -34,6 +34,11 @@ at the next eligible step. Use the Sessionbus tool to discover and send
 messages, operate lanes, and transfer files. Native utility and print
 commands pass through.
 
+For an interactive peer, the launcher adds a session-only allowance for its
+exact Sessionbus MCP tool. The launch uses AGY's native permission precedence
+and keeps the effective caller-supplied `--settings` document and its other
+rules.
+
 ## Lanes
 
 Select `agy-peer` in Sessionbus `describe` and `spawn`. The lane runs AGY's
