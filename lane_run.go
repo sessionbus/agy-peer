@@ -10,18 +10,25 @@ import (
 	"strings"
 
 	kit "github.com/antst/sessionbus/bus/sdk/go"
+	"github.com/antst/sessionbus/bus/sdk/go/protocol"
 	"github.com/sessionbus/peer-common/host"
 )
 
 const maxSteers = 16
 
 var errRunAlreadySettled = errors.New("AGY Run already settled")
+var errUncertainPromptWrite = &kit.ProtocolError{
+	Code: protocol.Internal, Message: "internal",
+	Data: json.RawMessage(`"AGY ACP prompt write failed after submission began. Admission is uncertain."`),
+}
+
+var busyDelivery = kit.DeliveryReceipt{Disposition: "rejected", Reason: "busy"}
 
 type laneRun struct {
 	owner                       *kit.Run
 	submitted, originalFinished bool
 	pending, steers             int
-	cancelled, admissionClosed  bool
+	cancelled                   bool
 	reason                      string
 	failure                     error
 	output                      strings.Builder
@@ -77,11 +84,16 @@ func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.
 		return nil
 	}, p.promptTerminal(r, true))
 	if err != nil {
+		var receipt kit.DeliveryReceipt
+		receiptErr := err
 		if r.submitted {
 			client.fail(err)
+			receiptErr = errUncertainPromptWrite
+		} else if errors.Is(err, errACPCapacity) {
+			receipt, receiptErr = busyDelivery, nil
 		}
 		if seed.Delivery != nil {
-			err = errors.Join(err, owner.ReportDelivery(kit.DeliveryReceipt{}, err))
+			err = errors.Join(err, owner.ReportDelivery(receipt, receiptErr))
 		}
 		return kit.TurnResult{}, err
 	}
@@ -160,6 +172,8 @@ func (p *lane) promptTerminal(r *laneRun, original bool) func(json.RawMessage, e
 			if r.reason == "" {
 				r.reason = result.StopReason
 			}
+		} else {
+			r.steers--
 		}
 		if result.StopReason == "cancelled" || (!original && result.StopReason != "" && result.StopReason != "end_turn" && r.reason != "cancelled") {
 			r.reason = result.StopReason
@@ -188,19 +202,31 @@ func (p *lane) Deliver(ctx context.Context, request kit.DeliveryRequest, owner *
 	if r == nil || r.owner != owner || owner == nil {
 		return kit.DeliveryReceipt{}, host.NotRunning()
 	}
+	attempted := false
 	_, reply, err := client.begin(ctx, "session/prompt", promptParams(id, text), func() error {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.active != r || !r.submitted || r.originalFinished || r.admissionClosed ||
-			r.cancelled || owner.Interrupted() || p.closing || r.steers >= maxSteers {
-			r.admissionClosed = true
+		// AGY may finish an earlier request while its concurrent prompt
+		// continues the same native work. Only the last terminal closes it.
+		if p.active != r || !r.submitted || r.pending == 0 ||
+			r.cancelled || owner.Interrupted() || p.closing {
 			return host.NotRunning()
 		}
+		if r.steers >= maxSteers {
+			return errACPCapacity
+		}
+		attempted = true
 		r.steers++
 		r.pending++
 		return nil
 	}, p.promptTerminal(r, false))
 	if err != nil {
+		if attempted {
+			return kit.DeliveryReceipt{}, errUncertainPromptWrite
+		}
+		if errors.Is(err, errACPCapacity) {
+			return busyDelivery, nil
+		}
 		return kit.DeliveryReceipt{}, err
 	}
 	p.releaseReply(client, reply)

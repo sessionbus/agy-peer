@@ -101,12 +101,16 @@ func RunInteractive(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	leaseCtx, stopLease := context.WithCancel(ctx)
 	ownerFile := filepath.Join(directory, "owner")
 	if err := os.WriteFile(ownerFile, nil, 0600); err != nil {
-		stopLease()
 		return err
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	owner := &interactiveOwner{ctx: ctx, executable: self, directory: directory, cwd: cwd,
+		name: environmentValue(plan.Env, host.NameEnv), expectedID: nativeConversation(plan.Args)}
+	_ = json.Unmarshal([]byte(environmentValue(plan.Env, host.GroupsEnv)), &owner.groups)
+	leaseCtx, stopLease := context.WithCancel(ctx)
 	leaseDone := make(chan struct{})
 	go func() {
 		defer close(leaseDone)
@@ -120,15 +124,17 @@ func RunInteractive(ctx context.Context, args []string) error {
 				if os.Chtimes(ownerFile, now, now) != nil {
 					return
 				}
+				owner.mu.Lock()
+				// A watcher can become ready after Stop. Failed publication
+				// leaves the pending input owned for the next eligible step.
+				if leaseCtx.Err() == nil {
+					_ = owner.flushIdleLocked()
+				}
+				owner.mu.Unlock()
 			}
 		}
 	}()
 	defer func() { stopLease(); <-leaseDone }()
-	ctx, cancel := context.WithCancel(ctx)
-	owner := &interactiveOwner{ctx: ctx, executable: self, directory: directory, cwd: cwd,
-		name: environmentValue(plan.Env, host.NameEnv), expectedID: nativeConversation(plan.Args)}
-	_ = json.Unmarshal([]byte(environmentValue(plan.Env, host.GroupsEnv)), &owner.groups)
-
 	key, err := randomKey()
 	if err != nil {
 		cancel()
@@ -153,11 +159,15 @@ func RunInteractive(ctx context.Context, args []string) error {
 	}
 	hookDone := make(chan struct{})
 	defer func() {
+		// Stop admission before closing endpoints or waiting on their cleanup.
+		owner.mu.Lock()
+		owner.closed = true
+		owner.mu.Unlock()
 		cancel()
 		hooks.Close()
 		<-hookDone
 		mcpEndpoint.Close()
-		owner.close()
+		owner.detach()
 	}()
 	go func() { owner.serveHooks(hooks); close(hookDone) }()
 
@@ -294,10 +304,8 @@ func (o *interactiveOwner) hook(req hookRequest) map[string]any {
 	}
 	if req.Event == "Stop" {
 		o.busy = false
-		if len(o.queue) != 0 && o.readyLocked() {
-			if err := o.commitMailboxLocked(""); err != nil {
-				fmt.Fprintln(os.Stderr, "AGY Sessionbus mailbox:", err)
-			}
+		if err := o.flushIdleLocked(); err != nil {
+			fmt.Fprintln(os.Stderr, "AGY Sessionbus mailbox:", err)
 		}
 		return output
 	}
@@ -322,6 +330,13 @@ func (o *interactiveOwner) hook(req hookRequest) map[string]any {
 		}
 	}
 	return output
+}
+
+func (o *interactiveOwner) flushIdleLocked() error {
+	if o.closed || o.busy || len(o.queue) == 0 || !o.readyLocked() {
+		return nil
+	}
+	return o.commitMailboxLocked("")
 }
 
 func (o *interactiveOwner) readyLocked() bool {
@@ -417,9 +432,8 @@ func (o *interactiveOwner) action(ctx context.Context, action string, arguments 
 	return peer.Caller.Action(ctx, action, bound)
 }
 
-func (o *interactiveOwner) close() {
+func (o *interactiveOwner) detach() {
 	o.mu.Lock()
-	o.closed = true
 	peer, lock := o.peer, o.lock
 	o.mu.Unlock()
 	if peer != nil {

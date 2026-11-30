@@ -94,6 +94,86 @@ func TestMissedHookKeepsPendingInputAndRejectsWrongConversation(t *testing.T) {
 	}
 }
 
+func TestStoppedQueueWakesWhenExistingWatcherBecomesReady(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", testConversation)
+	o := &interactiveOwner{
+		ctx: t.Context(), directory: t.TempDir(), id: testConversation,
+		peer: &kit.Peer{}, executable: "/test/agy-peer",
+	}
+	writeOwner(t, o.directory)
+	input := hookInput{ConversationID: o.id}
+	o.hook(hookRequest{Event: "PreInvocation", Input: input})
+	path := o.lease.path
+	for _, body := range []string{"first-pending", "second-pending"} {
+		receipt, err := o.deliver(t.Context(), kit.PeerIdentity{}, kit.DeliveryRequest{
+			MessageID: "message-" + body, From: kit.DeliverySource{SessionID: "other@host", Product: "test-peer"}, Body: body,
+		})
+		if err != nil || receipt.Disposition != "queued_for_next_turn" {
+			t.Fatalf("busy delivery = %+v, %v", receipt, err)
+		}
+	}
+	o.hook(hookRequest{Event: "Stop", Input: input})
+	if len(o.queue) != 2 || o.readyLocked() {
+		t.Fatal("Stop acted before the watcher became ready")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var output bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- RunWatcher(ctx, path, o.id, &output) }()
+	waitReady(t, path)
+	if err := o.flushIdleLocked(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if first, second := strings.Index(output.String(), "first-pending"), strings.Index(output.String(), "second-pending"); first == -1 || second <= first {
+		t.Fatalf("late watcher failed to receive the FIFO: %s", &output)
+	}
+	if o.lease != nil || len(o.queue) != 0 || o.queuedBytes != 0 {
+		t.Fatal("successful mailbox handoff retained ownership")
+	}
+	if err := o.flushIdleLocked(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "delivery")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("another heartbeat repeated the mailbox handoff: %v", err)
+	}
+}
+
+func TestIdleFlushLeavesQueueUntilDefinitePublication(t *testing.T) {
+	path := t.TempDir()
+	o := &interactiveOwner{lease: &watchLease{path: path}, queue: []string{"pending"}, queuedBytes: len("pending"), busy: true}
+	if err := os.WriteFile(filepath.Join(path, "ready"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.flushIdleLocked(); err != nil || len(o.queue) != 1 {
+		t.Fatalf("heartbeat acquired active input: %v", err)
+	}
+	o.busy, o.closed = false, true
+	if err := o.flushIdleLocked(); err != nil || len(o.queue) != 1 {
+		t.Fatalf("heartbeat dispatched after closure: %v", err)
+	}
+	o.closed = false
+	delivery := filepath.Join(path, "delivery")
+	if err := os.WriteFile(delivery, []byte("occupied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.flushIdleLocked(); !errors.Is(err, os.ErrExist) || len(o.queue) != 1 || o.lease == nil {
+		t.Fatalf("failed publication relinquished input: %v", err)
+	}
+	if err := os.Remove(delivery); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.flushIdleLocked(); err != nil || len(o.queue) != 0 {
+		t.Fatalf("later publication did not consume the retained FIFO: %v", err)
+	}
+	if body, err := os.ReadFile(delivery); err != nil || string(body) != "pending" {
+		t.Fatalf("later publication = %q, %v", body, err)
+	}
+}
+
 func TestWatcherRejectsDuplicateClaimAndMailboxClobber(t *testing.T) {
 	parent := t.TempDir()
 	writeOwner(t, parent)
