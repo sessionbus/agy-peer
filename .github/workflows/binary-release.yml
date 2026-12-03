@@ -24,7 +24,7 @@ jobs:
         run: |
           go test ./...
           for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-            GOOS="${target%-*}" GOARCH="${target#*-}" scripts/package dist
+            GOOS="${target%-*}" GOARCH="${target#*-}" scripts/package-product agy dist
           done
           git rev-parse HEAD > dist/SOURCE.txt
           cp "docs/releases/$SESSIONBUS_PEERS_RELEASE.md" dist/release-notes.md

@@ -66,7 +66,7 @@ func RunInteractive(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	plan, passthrough, err := host.ClassifiedInteractivePlan(native, args, childEnvironment(), host.PeerIdentity{}, nativeTakesValue, nativePassthrough)
+	plan, passthrough, err := interactivePlan(native, args, childEnvironment())
 	if err != nil {
 		return err
 	}
@@ -180,6 +180,34 @@ func RunInteractive(ctx context.Context, args []string) error {
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	command.Env = append(plan.Env, hookEnv+"="+hooks.Path, endpointEnv+"="+mcpEndpoint.Path)
 	return command.Run()
+}
+
+func interactivePlan(native string, args, env []string) (host.ExecPlan, bool, error) {
+	projected := slices.Clone(args)
+	for i := 0; i < len(projected); i++ {
+		arg := projected[i]
+		if arg == "--" {
+			break
+		}
+		name, _, attached := strings.Cut(arg, "=")
+		switch {
+		case name == "--name":
+			projected[i] = "--peer-name" + strings.TrimPrefix(arg, "--name")
+		case name == "--resume":
+			projected[i] = "--conversation" + strings.TrimPrefix(arg, "--resume")
+		case arg == "-yolo" || arg == "--yolo":
+			projected[i] = "--dangerously-skip-permissions"
+		}
+		if !attached && (name == "-g" || name == "--group" || name == "-n" ||
+			name == "--name" || name == "--peer-name" || nativeTakesValue(name)) {
+			i++
+		}
+	}
+	plan, passthrough, err := host.ClassifiedInteractivePlan(native, projected, env, host.PeerIdentity{}, nativeTakesValue, nativePassthrough)
+	if passthrough {
+		plan.Args = args
+	}
+	return plan, passthrough, err
 }
 
 func nativeTakesValue(arg string) bool {
