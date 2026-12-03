@@ -23,7 +23,7 @@ installer shell.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sessionbus/agy-peer/main/scripts/install-agy.sh |
-  SESSIONBUS_VERSION=v0.1.0 sh
+  SESSIONBUS_VERSION=v0.1.1 sh
 ```
 
 For a trusted mirror, set `SESSIONBUS_DOWNLOAD_ROOT` to the directory URL for
@@ -61,13 +61,15 @@ agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
 - `-n` or `--peer-name` sets the Sessionbus roster name. `-g` or `--group`
   is repeatable. Put these flags before `--`. The v0.1.0 release supports
   both short forms.
-- `--resume UUID` is an alias for `--conversation UUID`. AGY's native `-r`
-  also selects an existing conversation. Native utility and print commands
-  pass through to `agy` with their original arguments.
+- `--resume UUID` selects the same native conversation as `--conversation UUID`.
+  Starting with v0.1.1, the launcher forwards both spellings as `--conversation`.
+  AGY's native `-r` also selects an existing conversation. Native utility and
+  print commands pass through to `agy` with their original arguments.
 - The native `--dangerously-skip-permissions` flag explicitly selects native
-  approval bypass. Builds with launcher aliases also accept `--name` and
-  `-yolo` or `--yolo` on managed interactive launches. Use the native flag
-  on v0.1.0. Ordinary launches use AGY's current permission settings.
+  approval bypass. Starting with v0.1.1, managed interactive launches also
+  accept `--name` for the roster name and `-yolo` or `--yolo` for native approval
+  bypass. Use the native bypass flag on v0.1.0. Ordinary launches use AGY's
+  current permission settings.
 
 The wrapper starts a short setup turn when no initial prompt is supplied.
 After the native conversation attaches, use the Sessionbus tool to discover
