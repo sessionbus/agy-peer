@@ -46,6 +46,7 @@ jobs:
           test -x "$archive_dir/install"
           test "$(cat "$archive_dir/ROLE")" = agy
           test -x "$archive_dir/plugin/scripts/entry"
+          test -f "$archive_dir/plugin/skills/sessionbus/SKILL.md"
           test "$(cat "$archive_dir/SOURCE.txt")" = "$(git rev-parse HEAD)"
           test "$("$archive_dir/agy-peer" --version)" = "agy-peer development ($(git rev-parse HEAD))"
 

@@ -60,6 +60,7 @@ type acpClient struct {
 	output        io.ReadCloser
 	mu            sync.Mutex
 	writeGate     chan struct{}
+	inputEnded    bool // protected by writeGate; the output reader may still be live.
 	next          int64
 	pending       map[int64]*acpPending // nil retains an abandoned call's correlation only.
 	failed        error
@@ -190,6 +191,9 @@ func (c *acpClient) send(ctx context.Context, value any, submit func() error) er
 		return err
 	}
 	defer func() { c.writeGate <- struct{}{} }()
+	if c.inputEnded {
+		return io.ErrClosedPipe
+	}
 	if submit != nil {
 		if err = submit(); err != nil {
 			return err
@@ -360,6 +364,10 @@ func (c *acpClient) answer(frame acpFrame, answer *acpResponse, failure error) {
 		return
 	}
 	defer func() { c.writeGate <- struct{}{} }()
+	if c.inputEnded {
+		writeErr = io.ErrClosedPipe
+		return
+	}
 	var result any
 	if answer != nil {
 		result = answer.Result
@@ -409,3 +417,12 @@ func (c *acpClient) fail(err error) {
 	_ = c.output.Close()
 }
 func (c *acpClient) close() error { c.fail(io.ErrClosedPipe); return nil }
+
+func (c *acpClient) endInput(ctx context.Context) error {
+	if err := c.gate(ctx); err != nil {
+		return err
+	}
+	defer func() { c.writeGate <- struct{}{} }()
+	c.inputEnded = true
+	return c.input.Close()
+}

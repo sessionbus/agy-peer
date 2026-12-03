@@ -16,11 +16,12 @@ import (
 
 type laneEndpoint struct {
 	*host.PrivateEndpoint
-	action    func(context.Context, string, json.RawMessage) (json.RawMessage, error)
+	action    func(context.Context, string, json.RawMessage, json.RawMessage) (json.RawMessage, error)
 	mu        sync.Mutex
 	clients   map[net.Conn]*laneToolOwner
 	ready     chan struct{}
 	readyOnce sync.Once
+	laneLost  func()
 	closed    bool
 	workers   sync.WaitGroup
 }
@@ -29,7 +30,7 @@ type laneToolOwner struct {
 	initialized bool
 }
 
-func newLaneEndpoint(socket, key string, action func(context.Context, string, json.RawMessage) (json.RawMessage, error)) (*laneEndpoint, error) {
+func newLaneEndpoint(socket, key string, action func(context.Context, string, json.RawMessage, json.RawMessage) (json.RawMessage, error)) (*laneEndpoint, error) {
 	listener, err := host.ListenPrivate(socket, key)
 	if err != nil {
 		return nil, err
@@ -70,9 +71,17 @@ func (o *laneToolOwner) Initialized() {
 		e.readyOnce.Do(func() { close(e.ready) })
 	}
 }
-func (e *laneEndpoint) live() bool {
+func (e *laneEndpoint) monitorLane(lost func()) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if !e.liveLocked() {
+		return false
+	}
+	e.laneLost = lost
+	return true
+}
+
+func (e *laneEndpoint) liveLocked() bool {
 	if e.closed {
 		return false
 	}
@@ -84,13 +93,26 @@ func (e *laneEndpoint) live() bool {
 	return false
 }
 func (o *laneToolOwner) End() {
-	o.endpoint.mu.Lock()
-	defer o.endpoint.mu.Unlock()
+	e := o.endpoint
+	e.mu.Lock()
+	wasInitialized := o.initialized
 	o.initialized = false
+	var lost func()
+	if wasInitialized && !e.closed && !e.liveLocked() {
+		lost, e.laneLost = e.laneLost, nil
+	}
+	e.mu.Unlock()
+	if lost != nil {
+		lost()
+	}
 }
 
 func (o *laneToolOwner) Action(ctx context.Context, action string, args json.RawMessage) (json.RawMessage, error) {
-	return o.endpoint.action(ctx, action, args)
+	return o.ActionWithMeta(ctx, action, args, nil)
+}
+
+func (o *laneToolOwner) ActionWithMeta(ctx context.Context, action string, args, meta json.RawMessage) (json.RawMessage, error) {
+	return o.endpoint.action(ctx, action, args, meta)
 }
 
 func (e *laneEndpoint) Close() error {

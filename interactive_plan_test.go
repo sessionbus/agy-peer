@@ -17,6 +17,10 @@ func TestInteractiveLaunchAliases(t *testing.T) {
 		pass, invalid bool
 	}{
 		{name: "short identity", args: []string{"-n", "review", "-g", "team", "--group=dev"}, peer: "review", groups: `["team","dev"]`},
+		{name: "group lists preserve case and order", args: []string{"-g", "team,review", "--group=Dev,Ops"}, groups: `["team","review","Dev","Ops"]`},
+		{name: "group lists preserve literal spacing", args: []string{"-g", "team, review", "--group=review"}, groups: `["team"," review","review"]`},
+		{name: "repeated group entries", args: []string{"-g", "team,review", "--group=team,Ops"}, groups: `["team","review","Ops"]`},
+		{name: "empty group in list", args: []string{"-g", "team,,review"}, invalid: true},
 		{name: "long identity and yolo", args: []string{"--name=review", "-yolo"}, native: []string{"--dangerously-skip-permissions"}, peer: "review", groups: `[]`},
 		{name: "split name and double dash yolo", args: []string{"--name", "review", "--yolo"}, native: []string{"--dangerously-skip-permissions"}, peer: "review", groups: `[]`},
 		{name: "split resume alias", args: []string{"--resume", testConversation, "-g", "team"}, native: []string{"--conversation", testConversation}, groups: `["team"]`},
@@ -27,6 +31,7 @@ func TestInteractiveLaunchAliases(t *testing.T) {
 		{name: "resume as option value", args: []string{"--model", "--resume"}, native: []string{"--model", "--resume"}, groups: `[]`},
 		{name: "delimiter", args: []string{"--", "--yolo", "--name", "literal", "--resume=" + testConversation}, native: []string{"--", "--yolo", "--name", "literal", "--resume=" + testConversation}, groups: `[]`},
 		{name: "native utility", args: []string{"models", "-yolo", "--name=literal", "--resume=" + testConversation}, native: []string{"models", "-yolo", "--name=literal", "--resume=" + testConversation}, pass: true},
+		{name: "native history utility", args: []string{"conversations", "list", "--limit", "3"}, native: []string{"conversations", "list", "--limit", "3"}, pass: true},
 		{name: "native help", args: []string{"--help", "--name="}, native: []string{"--help", "--name="}, pass: true},
 		{name: "empty name", args: []string{"--name="}, invalid: true},
 		{name: "missing name", args: []string{"--name"}, invalid: true},

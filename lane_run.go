@@ -67,7 +67,11 @@ func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.
 		return kit.TurnResult{}, errors.New("AGY lane cannot start a Run")
 	}
 	client, id := p.client, p.id
-	p.active = r
+	if err := client.failure(); err != nil {
+		p.mu.Unlock()
+		return kit.TurnResult{}, err
+	}
+	p.active, p.settling = r, owner
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
@@ -315,33 +319,43 @@ func (p *lane) answer(method string, raw json.RawMessage) (*acpResponse, error) 
 	}
 	decoded := json.Unmarshal(raw, &request) == nil
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	r := p.active
-	if decoded && r != nil && r.submitted && r.pending != 0 && !p.closing && !r.cancelled && !r.owner.Interrupted() &&
-		request.SessionID == p.id && p.allowSessionbus && request.ToolCall.Name == nativeSessionbusTool {
-		var selected string
-		count := 0
-		ids := map[string]bool{}
+	run := p.permissionRunLocked(request.SessionID)
+	p.mu.Unlock()
+	var selected string
+	if decoded && request.ToolCall.Name == nativeSessionbusTool {
+		ids := make(map[string]bool, len(request.Options))
 		for _, option := range request.Options {
-			if ids[option.ID] {
-				// Reusing one ID for multiple decisions is ambiguous.
-				count = 2
+			if option.ID == "" || ids[option.ID] || (option.Kind == "allow_once" && selected != "") {
+				selected = ""
 				break
 			}
 			ids[option.ID] = true
 			if option.Kind == "allow_once" {
 				selected = option.ID
-				count++
 			}
 		}
-		if count == 1 && selected != "" {
-			return &acpResponse{Result: map[string]any{"outcome": map[string]string{
-				"outcome": "selected", "optionId": selected,
-			}}}, nil
+	}
+	return &acpResponse{Prepare: func() (any, error) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		outcome := map[string]string{"outcome": "cancelled"}
+		// A queued response cannot grant a tool call for a stopped Run or
+		// record a denial against the Run that replaced it.
+		if decoded && run != nil && p.permissionRunLocked(request.SessionID) == run {
+			if selected != "" {
+				outcome = map[string]string{"outcome": "selected", "optionId": selected}
+			} else {
+				run.permissionDenied = true
+			}
 		}
+		return map[string]any{"outcome": outcome}, nil
+	}}, nil
+}
+
+func (p *lane) permissionRunLocked(sessionID string) *laneRun {
+	run := p.active
+	if run == nil || sessionID != p.id || !run.submitted || run.pending == 0 || p.closing || run.cancelled || run.owner.Interrupted() {
+		return nil
 	}
-	if r != nil {
-		r.permissionDenied = true
-	}
-	return &acpResponse{Result: map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}}, nil
+	return run
 }

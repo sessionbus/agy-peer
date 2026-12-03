@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,6 +39,16 @@ type hookRequest struct {
 	Input hookInput
 }
 
+type hookReply struct {
+	Output   map[string]any
+	Delivery bool `json:",omitempty"`
+}
+
+type hookDelivery struct {
+	count int
+	bytes int
+}
+
 type watchLease struct {
 	path string
 }
@@ -54,11 +63,22 @@ type interactiveOwner struct {
 	lock         *host.SessionLock
 	id           string
 	peer         *kit.Peer
+	guard        *launchGuard
 	lease        *watchLease
 	busy, closed bool
 	queue        []string
 	queuedBytes  int
+	hookDelivery *hookDelivery
 	retryAt      time.Time
+	wakeUntil    time.Time
+	status       nativeStatus
+	attached     bool
+	switched     bool
+	title        string
+	identityCtx  context.Context
+	stopIdentity context.CancelFunc
+	retiring     sync.WaitGroup
+	parked       map[string]pendingInput
 }
 
 func RunInteractive(ctx context.Context, args []string) error {
@@ -97,8 +117,15 @@ func RunInteractive(ctx context.Context, args []string) error {
 		return err
 	}
 	defer os.RemoveAll(directory)
-	plan.Args, err = managedToolSettings(plan.Args, directory)
+	home, err := os.UserHomeDir()
 	if err != nil {
+		return err
+	}
+	plan.Args, err = managedToolSettings(plan.Args, directory, watcherPermission(self, directory))
+	if err != nil {
+		return err
+	}
+	if err := configureStatusline(directory, self, filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")); err != nil {
 		return err
 	}
 	ownerFile := filepath.Join(directory, "owner")
@@ -128,6 +155,7 @@ func RunInteractive(ctx context.Context, args []string) error {
 				// A watcher can become ready after Stop. Failed publication
 				// leaves the pending input owned for the next eligible step.
 				if leaseCtx.Err() == nil {
+					owner.observeStatusLocked()
 					_ = owner.flushIdleLocked()
 				}
 				owner.mu.Unlock()
@@ -146,6 +174,13 @@ func RunInteractive(ctx context.Context, args []string) error {
 		return errors.New("Sessionbus socket path is unavailable")
 	}
 	owner.socket = socket
+	if owner.expectedID != "" {
+		owner.lock, err = host.AcquireSessionLock(socket, "agy", owner.expectedID)
+		if err != nil {
+			return fmt.Errorf("AGY native conversation ownership: %w", err)
+		}
+	}
+	defer owner.detach()
 	hooks, err := host.ListenPrivate(socket, key)
 	if err != nil {
 		cancel()
@@ -167,7 +202,6 @@ func RunInteractive(ctx context.Context, args []string) error {
 		hooks.Close()
 		<-hookDone
 		mcpEndpoint.Close()
-		owner.detach()
 	}()
 	go func() { owner.serveHooks(hooks); close(hookDone) }()
 
@@ -176,10 +210,29 @@ func RunInteractive(ctx context.Context, args []string) error {
 		// interactive startup prompt so the stock editor remains untouched.
 		plan.Args = append([]string{"--prompt-interactive", "Initialize the Sessionbus peer listener for this conversation. Reply briefly when ready."}, plan.Args...)
 	}
-	command := exec.CommandContext(ctx, plan.Path, plan.Args...)
+	command, guard, err := guardedCommand(self, plan.Path, plan.Args, owner.lock != nil, hooks.Path, mcpEndpoint.Path)
+	if err != nil {
+		return err
+	}
+	defer guard.close()
+	if owner.lock != nil {
+		command.ExtraFiles = append(command.ExtraFiles, owner.lock.File())
+	}
+	owner.mu.Lock()
+	owner.guard = guard
+	owner.mu.Unlock()
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	command.Env = append(plan.Env, hookEnv+"="+hooks.Path, endpointEnv+"="+mcpEndpoint.Path)
-	return command.Run()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := command.Start(); err != nil {
+		return err
+	}
+	_ = guard.child.Close()
+	stop := context.AfterFunc(ctx, guard.stop)
+	defer stop()
+	return command.Wait()
 }
 
 func interactivePlan(native string, args, env []string) (host.ExecPlan, bool, error) {
@@ -206,8 +259,38 @@ func interactivePlan(native string, args, env []string) (host.ExecPlan, bool, er
 	plan, passthrough, err := host.ClassifiedInteractivePlan(native, projected, env, host.PeerIdentity{}, nativeTakesValue, nativePassthrough)
 	if passthrough {
 		plan.Args = args
+		return plan, true, err
 	}
-	return plan, passthrough, err
+	if err != nil {
+		return plan, false, err
+	}
+	for i, entry := range plan.Env {
+		value, ok := strings.CutPrefix(entry, host.GroupsEnv+"=")
+		if !ok {
+			continue
+		}
+		var groups []string
+		if err := json.Unmarshal([]byte(value), &groups); err != nil {
+			return host.ExecPlan{}, false, err
+		}
+		split := make([]string, 0, len(groups))
+		seen := make(map[string]bool)
+		for _, group := range groups {
+			for _, part := range strings.Split(group, ",") {
+				if strings.TrimSpace(part) == "" {
+					return host.ExecPlan{}, false, errors.New("-g/--group contains an empty group")
+				}
+				if !seen[part] {
+					split = append(split, part)
+					seen[part] = true
+				}
+			}
+		}
+		encoded, _ := json.Marshal(split)
+		plan.Env[i] = host.GroupsEnv + "=" + string(encoded)
+		break
+	}
+	return plan, false, nil
 }
 
 func nativeTakesValue(arg string) bool {
@@ -223,8 +306,8 @@ func nativePassthrough(arg string) bool {
 	name, _, _ := strings.Cut(arg, "=")
 	return slices.Contains([]string{
 		"-h", "--help", "-v", "--version", "-p", "--print", "--prompt", "acp",
-		"agent", "agents", "agentapi", "changelog", "help", "install", "mcp",
-		"mic-serve", "models", "plugin", "plugins", "remote-control", "update",
+		"agent", "agents", "agentapi", "changelog", "conversations", "help", "install", "mcp",
+		"mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage",
 	}, name)
 }
 
@@ -248,6 +331,7 @@ func nativeHasPrompt(args []string) bool {
 }
 
 func nativeConversation(args []string) string {
+	var id string
 	for i := 0; i < len(args); i++ {
 		name, value, attached := strings.Cut(args[i], "=")
 		if name == "--" {
@@ -257,9 +341,12 @@ func nativeConversation(args []string) string {
 			i++
 			value = args[i]
 		}
-		if (name == "--conversation" || name == "--resume" || name == "-r") && nativeID.MatchString(value) {
-			return value
+		if name == "--conversation" || name == "--resume" || name == "-r" {
+			id = value
 		}
+	}
+	if nativeID.MatchString(id) {
+		return id
 	}
 	return ""
 }
@@ -279,70 +366,81 @@ func (o *interactiveOwner) serveHooks(listener net.Listener) {
 		if err != nil {
 			return
 		}
-		c.SetDeadline(time.Now().Add(4 * time.Second))
-		var request hookRequest
-		if json.NewDecoder(io.LimitReader(c, maxACPFrame)).Decode(&request) == nil {
-			_ = json.NewEncoder(c).Encode(o.hook(request))
-		}
-		_ = c.Close()
+		o.serveHook(c)
 	}
 }
 
-func (o *interactiveOwner) hook(req hookRequest) map[string]any {
+func (o *interactiveOwner) serveHook(c net.Conn) {
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(4 * time.Second))
+	var request hookRequest
+	if json.NewDecoder(io.LimitReader(c, maxACPFrame)).Decode(&request) != nil {
+		return
+	}
+	output, delivery := o.hook(request)
+	bytes, err := json.Marshal(hookReply{Output: output, Delivery: delivery != nil})
+	if err != nil {
+		o.finishHook(delivery, false)
+		return
+	}
+	n, _ := c.Write(bytes)
+	attempted := n == len(bytes)
+	if delivery != nil && attempted {
+		var result string
+		if json.NewDecoder(io.LimitReader(c, 64)).Decode(&result) == nil && result == "not_written" {
+			attempted = false
+		}
+	}
+	// An incomplete JSON object cannot reach native stdout. Once the helper
+	// has a complete response, loss of its confirmation is uncertain.
+	o.finishHook(delivery, attempted)
+}
+
+func (o *interactiveOwner) hook(req hookRequest) (map[string]any, *hookDelivery) {
 	output := map[string]any{}
 	id := req.Input.ConversationID
 	if !nativeID.MatchString(id) {
-		return output
+		return output, nil
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.closed || (o.expectedID != "" && o.expectedID != id) || (o.id != "" && o.id != id) {
+	o.observeStatusLocked()
+	if o.closed || (o.expectedID != "" && o.expectedID != id) || (o.id != "" && o.id != id) ||
+		(o.status.ConversationID != nil && *o.status.ConversationID != id) {
 		// A process-scoped plugin may also see a native child conversation.
 		// A different UUID cannot inherit the bound peer's inbox.
-		return output
+		return output, nil
 	}
 	switch req.Event {
 	case "SessionStart", "PreInvocation", "PostInvocation", "Stop":
 	default:
-		return output
-	}
-	if o.peer == nil {
-		lock, err := host.AcquireSessionLock(o.socket, "agy", id)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "AGY native conversation ownership:", err)
-			return output
-		}
-		name := o.name
-		if name == "" {
-			name = Product + "-" + id[:8]
-		}
-		peer, err := kit.ConnectPeerContext(o.ctx, kit.PeerIdentity{
-			Protocol: 1, Product: Product, SessionID: id, Name: name, Groups: o.groups,
-			Info: map[string]any{"cwd": o.cwd},
-		}, o.deliver)
-		if err != nil {
-			_ = lock.Close()
-			fmt.Fprintln(os.Stderr, "AGY Sessionbus attachment:", err)
-			return output
-		}
-		o.id, o.peer, o.lock = id, peer, lock
+		return output, nil
 	}
 	if req.Event == "SessionStart" {
-		return output
+		return output, nil
+	}
+	if o.peer == nil {
+		if err := o.bindLocked(id); err != nil {
+			fmt.Fprintln(os.Stderr, "AGY Sessionbus attachment:", err)
+			return output, nil
+		}
 	}
 	if req.Event == "Stop" {
 		o.busy = false
 		if err := o.flushIdleLocked(); err != nil {
 			fmt.Fprintln(os.Stderr, "AGY Sessionbus mailbox:", err)
 		}
-		return output
+		return output, nil
 	}
 
 	o.busy = true
+	o.wakeUntil = time.Time{}
 	var steps []map[string]any
-	if len(o.queue) != 0 {
+	var delivery *hookDelivery
+	if len(o.queue) != 0 && o.hookDelivery == nil {
 		steps = append(steps, map[string]any{"userMessage": strings.Join(o.queue, "\n\n")})
-		o.queue, o.queuedBytes = nil, 0
+		delivery = &hookDelivery{count: len(o.queue), bytes: o.queuedBytes}
+		o.hookDelivery = delivery
 	}
 	if req.Event == "PreInvocation" && !o.readyLocked() && !time.Now().Before(o.retryAt) {
 		if setup := o.armLocked(); setup != "" {
@@ -357,11 +455,32 @@ func (o *interactiveOwner) hook(req hookRequest) map[string]any {
 			output["terminationBehavior"] = "force_continue"
 		}
 	}
-	return output
+	return output, delivery
+}
+
+func (o *interactiveOwner) finishHook(delivery *hookDelivery, attempted bool) {
+	if delivery == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.hookDelivery != delivery {
+		return
+	}
+	o.hookDelivery = nil
+	if attempted {
+		clear(o.queue[:delivery.count])
+		o.queue = o.queue[delivery.count:]
+		o.queuedBytes -= delivery.bytes
+	}
+	o.observeStatusLocked()
+	if err := o.flushIdleLocked(); err != nil {
+		fmt.Fprintln(os.Stderr, "AGY Sessionbus mailbox:", err)
+	}
 }
 
 func (o *interactiveOwner) flushIdleLocked() error {
-	if o.closed || o.busy || len(o.queue) == 0 || !o.readyLocked() {
+	if !o.isCurrentLocked() || o.busy || o.hookDelivery != nil || len(o.queue) == 0 || !o.readyLocked() {
 		return nil
 	}
 	return o.commitMailboxLocked("")
@@ -385,7 +504,13 @@ func (o *interactiveOwner) armLocked() string {
 		}
 		o.lease = nil
 	}
-	path, err := os.MkdirTemp(o.directory, "watch-")
+	key, err := randomKey()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "AGY Sessionbus listener:", err)
+		return ""
+	}
+	path := filepath.Join(o.directory, "watch-"+key)
+	err = os.Mkdir(path, 0700)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "AGY Sessionbus listener:", err)
 		return ""
@@ -393,37 +518,50 @@ func (o *interactiveOwner) armLocked() string {
 	now := time.Now()
 	o.lease = &watchLease{path: path}
 	o.retryAt = now.Add(armTimeout)
-	command := strings.Join([]string{shellQuote(o.executable), "__watch", shellQuote(path), shellQuote(o.id)}, " ")
+	if err := publishLaunchFile(path, watcherOwnerFilename, o.id); err != nil {
+		_ = os.RemoveAll(path)
+		o.lease = nil
+		fmt.Fprintln(os.Stderr, "AGY Sessionbus listener:", err)
+		return ""
+	}
+	command := watcherCommand(o.executable, o.directory, filepath.Base(path))
 	return "Start the Sessionbus listener now with one run_command call. Set CommandLine to " +
 		command + ", Blocking to false, WaitMsBeforeAsync to 500, and IsDaemon to true. " +
 		"Then continue the current task. When the listener exits with a Sessionbus envelope, " +
 		"the next invocation will supply the command for its replacement."
 }
 
-func (o *interactiveOwner) deliver(ctx context.Context, _ kit.PeerIdentity, req kit.DeliveryRequest) (kit.DeliveryReceipt, error) {
+func (o *interactiveOwner) deliver(ctx context.Context, recipient kit.PeerIdentity, req kit.DeliveryRequest) (kit.DeliveryReceipt, error) {
 	text, err := host.RenderNativeMessage(req)
 	if err != nil {
 		return kit.DeliveryReceipt{Disposition: "rejected", Reason: "invalid_input"}, nil
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.observeStatusLocked()
 	if err := ctx.Err(); err != nil {
 		return kit.DeliveryReceipt{}, err
 	}
 	if o.closed {
 		return kit.DeliveryReceipt{Disposition: "rejected", Reason: "closing"}, nil
 	}
-	if len(o.queue) >= maxPeerMessages || len(text) > maxPeerBytes-o.queuedBytes {
+	if recipient.SessionID != o.id || !o.isCurrentLocked() {
+		return kit.DeliveryReceipt{Disposition: "rejected", Reason: "native_conversation_changed"}, nil
+	}
+	count, bytes := o.pendingSizeLocked()
+	if count >= maxPeerMessages || len(text) > maxPeerBytes-bytes {
 		return kit.DeliveryReceipt{Disposition: "rejected", Reason: "queue_full"}, nil
 	}
-	if !o.busy {
+	if !o.busy && !time.Now().Before(o.wakeUntil) {
 		if !o.readyLocked() {
 			return kit.DeliveryReceipt{Disposition: "rejected", Reason: "native_wake_not_ready"}, nil
 		}
-		if err := o.commitMailboxLocked(text); err != nil {
-			return kit.DeliveryReceipt{}, err
+		if o.hookDelivery == nil {
+			if err := o.commitMailboxLocked(text); err != nil {
+				return kit.DeliveryReceipt{}, err
+			}
+			return kit.DeliveryReceipt{Disposition: "written"}, nil
 		}
-		return kit.DeliveryReceipt{Disposition: "written"}, nil
 	}
 	o.queue = append(o.queue, text)
 	o.queuedBytes += len(text)
@@ -443,15 +581,32 @@ func (o *interactiveOwner) commitMailboxLocked(text string) error {
 	}
 	o.lease, o.queue, o.queuedBytes = nil, nil, 0
 	o.retryAt = time.Time{}
+	o.wakeUntil = time.Now().Add(armTimeout)
 	return nil
 }
 
-func (o *interactiveOwner) action(ctx context.Context, action string, arguments json.RawMessage) (json.RawMessage, error) {
+func (o *interactiveOwner) action(ctx context.Context, action string, arguments, meta json.RawMessage) (json.RawMessage, error) {
+	var native struct {
+		ConversationID string `json:"antigravity.google/root_conversation_id"`
+	}
+	if len(meta) != 0 && json.Unmarshal(meta, &native) != nil {
+		return nil, errors.New("invalid AGY MCP call metadata")
+	}
 	o.mu.Lock()
-	peer, closed := o.peer, o.closed
+	o.observeStatusLocked()
+	peer, identity := o.peer, o.identityCtx
+	current := peer != nil && o.isCurrentLocked() &&
+		(native.ConversationID == o.id || (native.ConversationID == "" && !o.switched))
 	o.mu.Unlock()
-	if closed || peer == nil {
-		return nil, errors.New("AGY peer has not bound a native conversation")
+	if !current {
+		return nil, errors.New("AGY MCP call is outside the active native conversation")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(identity, cancel)
+	defer stop()
+	if err := identity.Err(); err != nil {
+		return nil, err
 	}
 	bound, err := mcp.BindTransferPaths(action, arguments, o.cwd)
 	if err != nil {
@@ -462,15 +617,10 @@ func (o *interactiveOwner) action(ctx context.Context, action string, arguments 
 
 func (o *interactiveOwner) detach() {
 	o.mu.Lock()
-	peer, lock := o.peer, o.lock
+	o.closed = true
+	o.retireLocked()
 	o.mu.Unlock()
-	if peer != nil {
-		peer.Shutdown()
-		<-peer.Closed()
-	}
-	if lock != nil {
-		_ = lock.Close()
-	}
+	o.retiring.Wait()
 }
 
 func shellQuote(value string) string {
@@ -486,14 +636,35 @@ func RunHook(event string, input io.Reader, output io.Writer) error {
 			if err == nil {
 				defer conn.Close()
 				conn.SetDeadline(time.Now().Add(4 * time.Second))
-				var response map[string]any
+				var response hookReply
 				if json.NewEncoder(conn).Encode(request) == nil && json.NewDecoder(io.LimitReader(conn, 8*maxACPFrame)).Decode(&response) == nil {
-					return json.NewEncoder(output).Encode(response)
+					return emitHookReply(response, conn, output)
 				}
 			}
 		}
 	}
 	return json.NewEncoder(output).Encode(map[string]any{})
+}
+
+func emitHookReply(reply hookReply, owner io.Writer, output io.Writer) error {
+	body, err := json.Marshal(reply.Output)
+	n := 0
+	if err == nil {
+		body = append(body, '\n')
+		n, err = output.Write(body)
+		if err == nil && n != len(body) {
+			err = io.ErrShortWrite
+		}
+	}
+	if reply.Delivery {
+		result := "attempted"
+		if n == 0 {
+			result = "not_written"
+		}
+		// A failed confirmation does not invalidate already written stdout.
+		_ = json.NewEncoder(owner).Encode(result)
+	}
+	return err
 }
 
 func RunMCP(ctx context.Context, input io.ReadCloser, output io.Writer) error {

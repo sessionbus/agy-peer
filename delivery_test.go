@@ -18,11 +18,39 @@ import (
 
 const testConversation = "0a7aae25-c55e-4a0f-88c0-5c2a6c603923"
 
+func TestRetiredWatcherCommandCannotClaimReplacement(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", testConversation)
+	o := &interactiveOwner{
+		ctx: t.Context(), directory: t.TempDir(), id: testConversation,
+		peer: &kit.Peer{}, executable: "/test/agy-peer",
+	}
+	writeOwner(t, o.directory)
+	if o.armLocked() == "" {
+		t.Fatal("first arm failed")
+	}
+	old := filepath.Base(o.lease.path)
+	if o.armLocked() == "" {
+		t.Fatal("replacement arm failed")
+	}
+	if err := RunLaunchWatcher(t.Context(), o.directory, old, &bytes.Buffer{}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retired watcher started with its old arm: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(o.lease.path, "claim")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retired watcher claimed its replacement: %v", err)
+	}
+}
+
+func acknowledgedHook(o *interactiveOwner, request hookRequest) map[string]any {
+	output, delivery := o.hook(request)
+	o.finishHook(delivery, true)
+	return output
+}
+
 func TestHookAndWatcherGiveEachDeliveryOneOwner(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", testConversation)
 	o := &interactiveOwner{ctx: t.Context(), directory: t.TempDir(), id: testConversation, peer: &kit.Peer{}, executable: "/test/agy-peer"}
 	hook := func(event string) map[string]any {
-		return o.hook(hookRequest{Event: event, Input: hookInput{ConversationID: testConversation}})
+		return acknowledgedHook(o, hookRequest{Event: event, Input: hookInput{ConversationID: testConversation}})
 	}
 	writeOwner(t, o.directory)
 	if response := hook("PreInvocation"); !strings.Contains(encodeHook(t, response), "IsDaemon") {
@@ -36,7 +64,7 @@ func TestHookAndWatcherGiveEachDeliveryOneOwner(t *testing.T) {
 	go func() { done <- RunWatcher(ctx, first, testConversation, &output) }()
 	waitReady(t, first)
 	delivery := func(body string) string {
-		receipt, err := o.deliver(ctx, kit.PeerIdentity{}, kit.DeliveryRequest{
+		receipt, err := o.deliver(ctx, kit.PeerIdentity{SessionID: testConversation}, kit.DeliveryRequest{
 			MessageID: "message-test",
 			From:      kit.DeliverySource{SessionID: "other@host", Name: "other", Product: "test-peer"},
 			Body:      body,
@@ -79,16 +107,16 @@ func TestMissedHookKeepsPendingInputAndRejectsWrongConversation(t *testing.T) {
 		queue: []string{"still-owned"}, queuedBytes: len("still-owned"),
 		id: testConversation, peer: &kit.Peer{},
 	}
-	if response := o.hook(hookRequest{Event: "PostInvocation", Input: hookInput{
+	if response := acknowledgedHook(o, hookRequest{Event: "PostInvocation", Input: hookInput{
 		ConversationID: "22222222-2222-2222-2222-222222222222",
 	}}); len(response) != 0 {
 		t.Fatalf("wrong conversation got output: %v", response)
 	}
-	o.hook(hookRequest{Event: "Stop", Input: hookInput{ConversationID: o.id}})
+	acknowledgedHook(o, hookRequest{Event: "Stop", Input: hookInput{ConversationID: o.id}})
 	if len(o.queue) != 1 {
 		t.Fatal("a missed hook or absent watcher discarded pending input")
 	}
-	response := o.hook(hookRequest{Event: "PostInvocation", Input: hookInput{ConversationID: o.id}})
+	response := acknowledgedHook(o, hookRequest{Event: "PostInvocation", Input: hookInput{ConversationID: o.id}})
 	if !strings.Contains(encodeHook(t, response), "still-owned") || len(o.queue) != 0 {
 		t.Fatalf("the next valid invocation did not acquire pending input: %v", response)
 	}
@@ -102,17 +130,17 @@ func TestStoppedQueueWakesWhenExistingWatcherBecomesReady(t *testing.T) {
 	}
 	writeOwner(t, o.directory)
 	input := hookInput{ConversationID: o.id}
-	o.hook(hookRequest{Event: "PreInvocation", Input: input})
+	acknowledgedHook(o, hookRequest{Event: "PreInvocation", Input: input})
 	path := o.lease.path
 	for _, body := range []string{"first-pending", "second-pending"} {
-		receipt, err := o.deliver(t.Context(), kit.PeerIdentity{}, kit.DeliveryRequest{
+		receipt, err := o.deliver(t.Context(), kit.PeerIdentity{SessionID: testConversation}, kit.DeliveryRequest{
 			MessageID: "message-" + body, From: kit.DeliverySource{SessionID: "other@host", Product: "test-peer"}, Body: body,
 		})
 		if err != nil || receipt.Disposition != "queued_for_next_turn" {
 			t.Fatalf("busy delivery = %+v, %v", receipt, err)
 		}
 	}
-	o.hook(hookRequest{Event: "Stop", Input: input})
+	acknowledgedHook(o, hookRequest{Event: "Stop", Input: input})
 	if len(o.queue) != 2 || o.readyLocked() {
 		t.Fatal("Stop acted before the watcher became ready")
 	}
@@ -238,10 +266,10 @@ func TestRearmRetiresAnUncommittedListenerBeforeLateStart(t *testing.T) {
 	}
 	writeOwner(t, o.directory)
 	input := hookRequest{Event: "PreInvocation", Input: hookInput{ConversationID: testConversation}}
-	o.hook(input)
+	acknowledgedHook(o, input)
 	original := o.lease.path
 	o.retryAt = time.Now().Add(-time.Second)
-	if response := o.hook(input); !strings.Contains(encodeHook(t, response), "IsDaemon") {
+	if response := acknowledgedHook(o, input); !strings.Contains(encodeHook(t, response), "IsDaemon") {
 		t.Fatalf("expected a new daemon command, got %v", response)
 	}
 	if o.lease.path == original {

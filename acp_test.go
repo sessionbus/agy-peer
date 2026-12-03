@@ -8,9 +8,11 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func duplexFixture(t *testing.T, notify func(string, json.RawMessage), answer acpAnswer) (*acpClient, net.Conn, *bufio.Reader) {
@@ -54,6 +56,56 @@ func TestACPPrecancelDoesNotWrite(t *testing.T) {
 	acpWrite(t, remote, `{"jsonrpc":"2.0","id":`+string(f.ID)+`,"result":{}}`)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestACPEndInputKeepsAlreadyAdmittedTerminal(t *testing.T) {
+	input, clientInput, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	clientOutput, output, err := os.Pipe()
+	if err != nil {
+		clientInput.Close()
+		t.Fatal(err)
+	}
+	defer output.Close()
+	client := newDuplexACP(clientInput, clientOutput, nil, nil)
+	t.Cleanup(func() { _ = client.close(); <-client.done })
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, reply, err := client.begin(ctx, "session/prompt", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.endInput(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(input)
+	var prompt struct{ ID int64 }
+	if err := dec.Decode(&prompt); err != nil || prompt.ID == 0 {
+		t.Fatalf("no admitted prompt before EOF: %+v, %v", prompt, err)
+	}
+	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+		t.Fatalf("native stdin did not end: %v", err)
+	}
+	if _, _, err := client.begin(ctx, "session/prompt", nil, nil, nil); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("new prompt after write-side close: %v", err)
+	}
+	if err := json.NewEncoder(output).Encode(map[string]any{
+		"jsonrpc": "2.0", "id": prompt.ID, "result": map[string]any{"stopReason": "end_turn"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case response := <-reply:
+		client.release(response.bytes)
+		if response.err != nil || string(response.result) != `{"stopReason":"end_turn"}` {
+			t.Fatalf("terminal lost after write-side close: %+v", response)
+		}
+	case <-ctx.Done():
+		t.Fatal("terminal did not arrive during drain")
 	}
 }
 func TestACPCancelDrainsLateReplyBeforeNextCall(t *testing.T) {

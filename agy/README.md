@@ -49,7 +49,7 @@ and `agy plugin install` for `sessionbus-agy`. Reinstall refreshes the owned
 plugin and launcher while preserving native login, history, and user permission
 settings. If native plugin installation fails, resolve the native error and
 re-run the installer. The binary replacement runs only after native plugin
-installation succeeds.
+installation succeeds. The native plugin includes the `sessionbus` skill.
 
 ## Interactive use
 
@@ -58,9 +58,12 @@ agy-peer -n agy-work -g peer-dev
 agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
 ```
 
-- `-n` or `--peer-name` sets the Sessionbus roster name. `-g` or `--group`
-  is repeatable. Put these flags before `--`. The v0.1.0 release supports
-  both short forms.
+- `-n` or `--peer-name` supplies the initial Sessionbus roster name. Once AGY
+  reports a native title, including one set through `/rename`, the roster
+  uses that title when it fits the Sessionbus name rules. Peers without a
+  roster name remain reachable by native ID or group. `-g` or `--group`
+  accepts comma-separated groups and can be repeated. Put these flags before
+  `--`.
 - `--resume UUID` selects the same native conversation as `--conversation UUID`.
   Starting with v0.1.1, the launcher forwards both spellings as `--conversation`.
   AGY's native `-r` also selects an existing conversation. Native utility and
@@ -72,13 +75,19 @@ agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
   current permission settings.
 
 The wrapper starts a short setup turn when no initial prompt is supplied.
-After the native conversation attaches, use the Sessionbus tool to discover
-peers, send messages, operate lanes, and transfer files. The launcher grants
-only its exact managed MCP tool for this AGY process, subject to AGY's
-permission precedence. It preserves caller-supplied `--settings`. The listener
-can wake the same terminal when idle. At a supported native invocation during
-active work, AGY can take queued messages into the current task. Quitting the
-managed terminal retires its attachment. Plain `agy` has no managed attachment.
+After the native conversation attaches, use the bundled `sessionbus` skill and
+tool to discover peers, send messages, operate lanes, and transfer files. The
+launcher provides session-local allowance for the exact managed MCP tool and
+the launch's listener command. AGY's deny and ask rules still take precedence.
+The launcher composes caller-supplied `--settings` and uses AGY's native status
+line callback to observe the current conversation and title.
+
+The native listener wakes the same terminal when idle. At a supported native
+invocation during active work, AGY can take queued messages into the current
+task. A conversation selected inside the TUI can require its first invocation
+to arm the listener. Pending input belongs to the conversation that accepted
+it. Quitting the managed terminal retires its attachment. Plain `agy` has no
+managed attachment.
 
 ## Managed lanes
 
@@ -88,13 +97,16 @@ Use `spawn` with that product, a child name, and an `open` object. AGY recognize
 ACP session determines available models, modes and effort choices. The work
 directory and native workspace access must be usable by the daemon user.
 
-With `open.arguments: ["--allow-sessionbus"]`, the adapter can select AGY's
-one-time approval for just the managed Sessionbus MCP tool. Other native
-permission callbacks that require human approval are cancelled in the headless
-lane. Interactive YOLO aliases do not apply to a lane.
+The adapter selects AGY's one-time approval for the exact managed Sessionbus
+MCP tool on its active Run. Earlier launch recipes can keep `--allow-sessionbus`
+in `open.arguments`. The adapter cancels other permission callbacks requiring
+human approval in the headless lane. Interactive YOLO aliases apply to the
+terminal launch. The Sessionbus lane name identifies the lane on the bus.
+AGY exposes native rename in the TUI. Its documented ACP interface gives
+the adapter no equivalent operation for setting a lane's native title.
 
 The managed tool takes an `action` and an `arguments` object. For example,
-`{"action":"spawn","arguments":{"product":"agy-peer","name":"agy-review","open":{"arguments":["--allow-sessionbus"]}}}`
+`{"action":"spawn","arguments":{"product":"agy-peer","name":"agy-review","open":{}}}`
 starts a lane that can use the managed tool.
 
 Use Sessionbus `run` to submit work or `start` to get its Run ID immediately.
