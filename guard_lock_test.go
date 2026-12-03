@@ -13,8 +13,16 @@ import (
 )
 
 func TestGuardKeepsPreparedAndCurrentLocksThroughOwnerLoss(t *testing.T) {
-	for _, commit := range []bool{false, true} {
-		t.Run(map[bool]string{false: "owner loss before commit", true: "owner loss after commit"}[commit], func(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		op               byte
+		holdOld, holdNew bool
+	}{
+		{name: "owner loss before commit", holdOld: true, holdNew: true},
+		{name: "owner loss after commit", op: guardCommit, holdNew: true},
+		{name: "owner loss after rollback", op: guardRollback, holdOld: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			child, parent, err := guardSocketPair()
 			if err != nil {
 				t.Fatal(err)
@@ -56,8 +64,8 @@ func TestGuardKeepsPreparedAndCurrentLocksThroughOwnerLoss(t *testing.T) {
 			if err := guard.lockRequest(guardPrepare, newLock); err != nil {
 				t.Fatal(err)
 			}
-			if commit {
-				if err := guard.lockRequest(guardCommit, nil); err != nil {
+			if test.op != 0 {
+				if err := guard.lockRequest(test.op, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -69,8 +77,8 @@ func TestGuardKeepsPreparedAndCurrentLocksThroughOwnerLoss(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("guard did not see owner loss")
 			}
-			assertFixtureLock(t, oldPath, !commit)
-			assertFixtureLock(t, newPath, true)
+			assertFixtureLock(t, oldPath, test.holdOld)
+			assertFixtureLock(t, newPath, test.holdNew)
 		})
 	}
 }

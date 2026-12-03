@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	guardPrepare = 'P'
-	guardCommit  = 'C'
-	guardRelease = 'R'
-	guardAck     = 'A'
+	guardPrepare  = 'P'
+	guardCommit   = 'C'
+	guardRollback = 'B'
+	guardRelease  = 'R'
+	guardAck      = 'A'
 )
 
 func unixFileConn(file *os.File) (*net.UnixConn, error) {
@@ -107,6 +108,9 @@ func guardLocks(control *net.UnixConn, active *os.File, ownerGone, nativeDone, r
 		case data[0] == guardCommit && file == nil && pending != nil:
 			closeGuardLock(active)
 			active, pending = pending, nil
+		case data[0] == guardRollback && file == nil && pending != nil:
+			closeGuardLock(pending)
+			pending = nil
 		case data[0] == guardRelease && file == nil && pending == nil:
 			closeGuardLock(active)
 			active = nil

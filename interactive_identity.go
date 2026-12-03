@@ -5,6 +5,7 @@ package agy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -125,19 +126,30 @@ func (o *interactiveOwner) bindLocked(id string) (err error) {
 	if err := o.validateIdentity(id, title); err != nil {
 		return err
 	}
+	prepared := false
 	if o.guard != nil {
-		defer func() {
-			if err != nil {
-				o.guard.stop()
-			}
-		}()
 		if err := o.guard.lockRequest(guardPrepare, lock.File()); err != nil {
+			o.guard.stop()
 			return fmt.Errorf("protect AGY native conversation: %w", err)
 		}
+		prepared = true
+		defer func() {
+			if prepared {
+				if rollbackErr := o.guard.lockRequest(guardRollback, nil); rollbackErr != nil {
+					o.guard.stop()
+					err = errors.Join(err, fmt.Errorf("roll back AGY native conversation ownership: %w", rollbackErr))
+				}
+			}
+		}()
 	}
 	identity := o.identity(id, title)
 	peer := o.peer
 	if peer == nil {
+		// ConnectPeerContext consumes the socket environment value. A later
+		// native conversation must use this launch's original daemon too.
+		if err := os.Setenv(host.SocketEnv, o.socket); err != nil {
+			return err
+		}
 		peer, err = kit.ConnectPeerContext(o.ctx, identity, o.deliver)
 		if err != nil {
 			return err
@@ -164,7 +176,10 @@ func (o *interactiveOwner) bindLocked(id string) (err error) {
 		}
 	}
 	if o.guard != nil {
+		// Once commit is attempted, a missing ACK leaves ownership uncertain.
+		prepared = false
 		if err := o.guard.lockRequest(guardCommit, nil); err != nil {
+			o.guard.stop()
 			if o.peer == nil {
 				o.stopPeerLocked(peer, nil)
 			}

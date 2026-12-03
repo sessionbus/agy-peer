@@ -96,6 +96,60 @@ func TestInteractiveIdentityRehelloAndReplace(t *testing.T) {
 	if o.peer != nil || len(o.parked) != 1 {
 		t.Fatal("clear did not retire the old peer and keep its unattempted input")
 	}
+	status(nextConversation, nil)
+	assertHello(nextConversation, "")
+}
+
+func TestInteractiveSetupFailureRollsBackWithoutStoppingGuard(t *testing.T) {
+	socket, hellos := testIdentitySocket(t)
+	t.Setenv(host.LocalKeyEnv, "invalid-local-key-fixture")
+	child, parent, err := guardSocketPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, err := unixFileConn(child)
+	_ = child.Close()
+	if err != nil {
+		_ = parent.Close()
+		t.Fatal(err)
+	}
+	guard := &launchGuard{control: parent}
+	stopped, reaped, released := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go guardLocks(control, nil, stopped, reaped, released)
+	t.Cleanup(func() {
+		close(reaped)
+		guard.stop()
+		_ = control.Close()
+		<-released
+	})
+	o := &interactiveOwner{
+		ctx: t.Context(), socket: socket, directory: t.TempDir(), guard: guard,
+	}
+	t.Cleanup(o.detach)
+	if err := o.bindLocked(testConversation); err == nil || !strings.Contains(err.Error(), "local key transport") {
+		t.Fatalf("expected the SDK's synchronous configuration error, got %v", err)
+	}
+	select {
+	case <-stopped:
+		t.Fatal("peer setup failure stopped the native guard")
+	default:
+	}
+	lock, err := host.AcquireSessionLock(socket, "agy", testConversation)
+	if err != nil {
+		t.Fatalf("the abandoned native lock survived rollback: %v", err)
+	}
+	_ = lock.Close()
+	if err := o.bindLocked(testConversation); err != nil {
+		t.Fatalf("the next setup could not retry: %v", err)
+	}
+	select {
+	case hello := <-hellos:
+		if hello.SessionID != testConversation {
+			t.Fatalf("retry bound a different conversation: %+v", hello)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("retry did not reach the originally selected daemon socket")
+	}
 }
 
 func TestInteractiveConflictCannotAdoptAnotherNativeOwner(t *testing.T) {

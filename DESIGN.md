@@ -62,7 +62,9 @@ different native conversation cannot claim that launch.
 
 An explicit UUID launch takes its native lock before starting AGY. The process
 guard retains that lock through native exit. On an in-terminal switch, both
-locks remain held until the owner updates the bus attachment. The shell's
+locks remain held until the owner updates the bus attachment. An attachment
+failure rolls back the prepared lock and leaves stock AGY running. Each new
+attachment uses the launch's original daemon socket. The shell's
 stock terminal receives input and terminal signals directly. After abnormal
 wrapper exit the guard reaps its child and unlinks its recorded private socket
 paths if they still refer to the same sockets.
