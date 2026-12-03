@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+
+src=$(CDPATH='' cd "$(dirname "$0")" && pwd -P)
+[ "$(cat "$src/ROLE")" = agy ] || { echo 'Wrong release role' >&2; exit 1; }
+exec "$src/scripts/install" "$src/agy-peer"

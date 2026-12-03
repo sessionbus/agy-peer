@@ -40,9 +40,11 @@ jobs:
       - name: Build and verify the host archive
         run: |
           archive_dir="$RUNNER_TEMP/agy archive"
-          scripts/package "$archive_dir"
+          scripts/package-product agy "$archive_dir"
           tar -xzf "$archive_dir/agy-peer-$(go env GOOS)-$(go env GOARCH).tar.gz" -C "$archive_dir"
           test -x "$archive_dir/scripts/install"
+          test -x "$archive_dir/install"
+          test "$(cat "$archive_dir/ROLE")" = agy
           test -x "$archive_dir/plugin/scripts/entry"
           test "$(cat "$archive_dir/SOURCE.txt")" = "$(git rev-parse HEAD)"
           test "$("$archive_dir/agy-peer" --version)" = "agy-peer development ($(git rev-parse HEAD))"
