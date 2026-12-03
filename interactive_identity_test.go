@@ -251,10 +251,11 @@ func TestStatuslineRunsIdentityCallbackWithDefaultDisplayDisabled(t *testing.T) 
 func TestStatuslinePublishesOnlyNewerValidIdentity(t *testing.T) {
 	dir := t.TempDir()
 	id, later := testConversation, nextConversation
-	if err := publishNativeStatus(dir, nativeStatus{ConversationID: &later, ObservedAt: 2}); err != nil {
+	validBody := strings.NewReader(`{"conversation_id":"` + later + `","conversation_title":"Latest"}`)
+	if err := RunStatusline(t.Context(), dir, validBody, os.Stdout); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishNativeStatus(dir, nativeStatus{ConversationID: &id, ObservedAt: 1}); err != nil {
+	if err := publishNativeStatus(dir, nativeStatus{ConversationID: &id}); err != nil {
 		t.Fatal(err)
 	}
 	if err := RunStatusline(context.Background(), dir, strings.NewReader(`{"other_data":"ignored"}`), os.Stdout); err != nil {
@@ -262,7 +263,8 @@ func TestStatuslinePublishesOnlyNewerValidIdentity(t *testing.T) {
 	}
 	body, err := os.ReadFile(filepath.Join(dir, statusFilename))
 	var status nativeStatus
-	if err != nil || json.Unmarshal(body, &status) != nil || !status.valid() || *status.ConversationID != later {
+	if err != nil || json.Unmarshal(body, &status) != nil || !status.valid() || *status.ConversationID != later ||
+		status.ObservedAt <= 0 || status.Title == nil || *status.Title != "Latest" {
 		t.Fatalf("stale or invalid callback won: %s (%v)", body, err)
 	}
 }
