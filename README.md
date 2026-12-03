@@ -17,8 +17,8 @@ agy-peer -n agy-work -g peer-dev
 ```
 
 The installer selects the latest stable release, verifies the archive checksum,
-and uses AGY's own plugin installer. Set `SESSIONBUS_VERSION=v0.1.0` to pin the
-initial release. Re-run the installer to update the same installation. Published
+and uses AGY's own plugin installer. Set `SESSIONBUS_VERSION=v0.1.1` to pin this
+release. Re-run the installer to update the same installation. Published
 archives cover Linux and macOS on amd64 and arm64. Target machines do not need
 Go, Node.js or npm. See [releases](https://github.com/sessionbus/agy-peer/releases)
 and the [release notes](docs/releases).
