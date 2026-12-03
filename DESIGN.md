@@ -179,3 +179,16 @@ outstanding. In the adapter fixture and direct native probe, one explicit
 interrupt yielded a correlated `cancelled` response. This recovery ends the
 task while the correction's consumption remains unverified. The adapter keeps
 normal permission handling and relies on native terminal responses.
+
+On December 3, 2026, the direct ACP probe on UMKA reproduced the hang with
+AGY 1.5.23. The client wrote the second `session/prompt` before AGY requested
+tool permission. The first prompt returned `end_turn`, and the client selected
+the native `reject_once` option. The second prompt stayed pending for 45
+seconds after the denial. After one explicit `session/cancel`, the second
+prompt returned a correlated `cancelled` response. The probe observed no
+model reaction to the correction. Evidence is in `events3.log` and
+`result3.json` under `~/.cache/agy-acp-deny-78d7aa5/` on UMKA.
+
+On December 3, 2026, the owner accepted this known limitation for the
+initial `agy-peer` release. The released runtime source is the implementation
+tested at `78d7aa5`. The 1.5.23 retest covers this native ACP case.

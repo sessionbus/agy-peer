@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+
+out=${1:?usage: scripts/package OUTPUT_DIRECTORY}
+mkdir -p "$out"
+out=$(CDPATH='' cd "$out" && pwd -P)
+root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
+cd "$root"
+
+release=${SESSIONBUS_PEERS_RELEASE:-development}
+version=$(cat RELEASE_VERSION)
+if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo 'Invalid RELEASE_VERSION' >&2
+    exit 1
+fi
+if [ "$release" != development ]; then
+    if [ "$release" != "v$version" ] || [ -n "$(git status --porcelain)" ]; then
+        echo 'A stable package requires the matching release version and a clean source tree.' >&2
+        exit 1
+    fi
+fi
+revision=$(git rev-parse HEAD)
+platform=$(go env GOOS)
+arch=$(go env GOARCH)
+
+stage=$(mktemp -d "$out/.agy-peer.XXXXXXXX")
+trap 'rm -rf -- "$stage"' 0
+trap 'exit 1' HUP INT TERM
+mkdir "$stage/scripts"
+CGO_ENABLED=0 go build -mod=readonly -trimpath \
+    -ldflags="-s -w -X github.com/sessionbus/peer-common/peerversion.Release=$release -X github.com/sessionbus/peer-common/peerversion.Revision=$revision" \
+    -o "$stage/agy-peer" ./cmd/agy-peer
+cp -Rp plugin "$stage/"
+cp -p scripts/install "$stage/scripts/"
+cp README.md DESIGN.md LICENSE THIRD-PARTY-NOTICES.txt "$stage/"
+printf '%s\n' "$revision" > "$stage/SOURCE.txt"
+
+archive="agy-peer-$platform-$arch.tar.gz"
+tar -czf "$stage/$archive" -C "$stage" \
+    agy-peer scripts plugin README.md DESIGN.md LICENSE THIRD-PARTY-NOTICES.txt SOURCE.txt
+mv -f "$stage/$archive" "$out/$archive"

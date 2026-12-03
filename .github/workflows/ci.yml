@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: 'off'
+  GO_VERSION: '1.24.x'
+
+jobs:
+  agy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go mod download
+      - name: Format
+        run: test -z "$(gofmt -l .)"
+      - run: go build -o "$RUNNER_TEMP/agy-peer" ./cmd/agy-peer
+      - run: go test ./...
+      - run: go test -race ./...
+      - run: go vet ./...
+      - name: Lint
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+          golangci-lint run ./...
+      - name: Build and verify the host archive
+        run: |
+          archive_dir="$RUNNER_TEMP/agy archive"
+          scripts/package "$archive_dir"
+          tar -xzf "$archive_dir/agy-peer-$(go env GOOS)-$(go env GOARCH).tar.gz" -C "$archive_dir"
+          test -x "$archive_dir/scripts/install"
+          test -x "$archive_dir/plugin/scripts/entry"
+          test "$(cat "$archive_dir/SOURCE.txt")" = "$(git rev-parse HEAD)"
+          test "$("$archive_dir/agy-peer" --version)" = "agy-peer development ($(git rev-parse HEAD))"
+
+  workflow-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+      - run: actionlint

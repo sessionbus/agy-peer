@@ -1,0 +1,58 @@
+name: Binary releases
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.24.x'
+      - name: Package the tagged source
+        env:
+          GOWORK: 'off'
+          SESSIONBUS_PEERS_RELEASE: ${{ github.ref_name }}
+        run: |
+          go test ./...
+          for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+            GOOS="${target%-*}" GOARCH="${target#*-}" scripts/package dist
+          done
+          git rev-parse HEAD > dist/SOURCE.txt
+          cp "docs/releases/$SESSIONBUS_PEERS_RELEASE.md" dist/release-notes.md
+          cd dist
+          sha256sum agy-peer-*.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-binaries
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-binaries
+          path: dist
+      - name: Publish checksummed archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "agy-peer $VERSION" --notes-file release-notes.md \
+            agy-peer-*.tar.gz SOURCE.txt SHA256SUMS
