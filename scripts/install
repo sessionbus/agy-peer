@@ -10,6 +10,7 @@ native=${AGY_PEER_AGY_BIN:-agy}
 root=$HOME/.local/libexec/sessionbus/agy
 command -v "$native" >/dev/null || { echo 'Install native Antigravity CLI (agy) first.' >&2; exit 1; }
 [ ! -L "$root" ] || { echo 'Indirect package root; review before replacing.' >&2; exit 1; }
+[ ! -d "$root/agy-peer" ] || { echo 'The installed binary path is a directory.' >&2; exit 1; }
 [ ! -d "$HOME/.local/bin/agy-peer" ] || { echo 'The launcher path is a directory.' >&2; exit 1; }
 "$native" plugin validate "$repo/plugin" --strict
 mkdir -p "$root" "$HOME/.local/bin"
