@@ -48,10 +48,10 @@ func run() error {
 			}
 			return errors.New("AGY statusline requires its private launch directory")
 		case "__watch":
-			if len(arguments) == 2 {
-				return agy.RunLaunchWatcher(ctx, arguments[1], os.Stdout)
+			if len(arguments) == 3 {
+				return agy.RunLaunchWatcher(ctx, arguments[1], arguments[2], os.Stdout)
 			}
-			return errors.New("AGY watcher requires its private launch directory")
+			return errors.New("AGY watcher requires its private launch directory and arm")
 		}
 	}
 	// The stock TUI handles foreground terminal interrupts itself.

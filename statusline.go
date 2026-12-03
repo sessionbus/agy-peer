@@ -56,7 +56,7 @@ func configureStatusline(directory, executable, userSettings string) error {
 			return err
 		}
 	} else {
-		status["stack_with_default"] = json.RawMessage("true")
+		status["stack_with_default"], _ = json.Marshal(enabled)
 		delete(status, "padding")
 	}
 	status["enabled"] = json.RawMessage("true")

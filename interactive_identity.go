@@ -45,8 +45,8 @@ func (o *interactiveOwner) observeStatusLocked() {
 	}
 	if id == o.id {
 		if o.peer != nil && status.Title != nil {
-			title := strings.TrimSpace(*status.Title)
-			if title != o.title && o.validateIdentity(id, title) == nil {
+			title := o.nativeBusTitle(id, *status.Title)
+			if title != o.title {
 				ctx, cancel := context.WithTimeout(o.ctx, 750*time.Millisecond)
 				err := o.peer.Rehello(ctx, title, o.identityInfo())
 				cancel()
@@ -74,6 +74,16 @@ func (o *interactiveOwner) observeStatusLocked() {
 	}
 }
 
+func (o *interactiveOwner) nativeBusTitle(id, title string) string {
+	title = strings.TrimSpace(title)
+	if o.validateIdentity(id, title) != nil {
+		// A native title outside the protocol's name constraints cannot
+		// prevent the actual conversation from remaining addressable by ID.
+		return ""
+	}
+	return title
+}
+
 func (o *interactiveOwner) identityInfo() map[string]any {
 	return map[string]any{"cwd": o.cwd}
 }
@@ -92,37 +102,44 @@ func (o *interactiveOwner) identity(id, title string) kit.PeerIdentity {
 		Name: title, Groups: groups, Info: o.identityInfo()}
 }
 
-func (o *interactiveOwner) bindLocked(id string) error {
+func (o *interactiveOwner) bindLocked(id string) (err error) {
 	lock := o.lock
 	if lock == nil || id != o.expectedID {
-		var err error
 		lock, err = host.AcquireSessionLock(o.socket, "agy", id)
 		if err != nil {
 			return err
 		}
 	}
+	defer func() {
+		if err != nil && lock != o.lock {
+			_ = lock.Close()
+		}
+	}()
 	title := ""
 	if !o.attached {
 		title = o.name
 	}
 	if o.status.ConversationID != nil && *o.status.ConversationID == id && o.status.Title != nil {
-		title = strings.TrimSpace(*o.status.Title)
+		title = o.nativeBusTitle(id, *o.status.Title)
 	}
 	if err := o.validateIdentity(id, title); err != nil {
-		if lock != o.lock {
-			_ = lock.Close()
-		}
 		return err
+	}
+	if o.guard != nil {
+		defer func() {
+			if err != nil {
+				o.guard.stop()
+			}
+		}()
+		if err := o.guard.lockRequest(guardPrepare, lock.File()); err != nil {
+			return fmt.Errorf("protect AGY native conversation: %w", err)
+		}
 	}
 	identity := o.identity(id, title)
 	peer := o.peer
 	if peer == nil {
-		var err error
 		peer, err = kit.ConnectPeerContext(o.ctx, identity, o.deliver)
 		if err != nil {
-			if lock != o.lock {
-				_ = lock.Close()
-			}
 			return err
 		}
 	} else {
@@ -136,13 +153,25 @@ func (o *interactiveOwner) bindLocked(id string) error {
 		if err != nil {
 			// Close the old wire before releasing its native lock. The SDK's
 			// replacement path closes that wire on write/response failure.
+			if peer.Err() != nil || o.ctx.Err() != nil {
+				return err
+			}
 			select {
 			case <-peer.Closed():
-				_ = lock.Close()
 				return err
 			default:
 			}
 		}
+	}
+	if o.guard != nil {
+		if err := o.guard.lockRequest(guardCommit, nil); err != nil {
+			if o.peer == nil {
+				o.stopPeerLocked(peer, nil)
+			}
+			return fmt.Errorf("commit AGY native conversation ownership: %w", err)
+		}
+	}
+	if o.lock != nil && lock != o.lock {
 		_ = o.lock.Close()
 	}
 	o.id, o.title, o.peer, o.lock = id, title, peer, lock
@@ -187,6 +216,15 @@ func (o *interactiveOwner) retireLocked() {
 	if o.stopIdentity != nil {
 		o.stopIdentity()
 	}
+	if !o.closed && lock != nil && o.guard != nil {
+		if err := o.guard.lockRequest(guardRelease, nil); err != nil {
+			o.guard.stop()
+		}
+	}
+	o.stopPeerLocked(peer, lock)
+}
+
+func (o *interactiveOwner) stopPeerLocked(peer *kit.Peer, lock *host.SessionLock) {
 	if peer == nil {
 		if lock != nil {
 			_ = lock.Close()

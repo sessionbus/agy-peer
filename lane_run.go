@@ -67,7 +67,11 @@ func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.
 		return kit.TurnResult{}, errors.New("AGY lane cannot start a Run")
 	}
 	client, id := p.client, p.id
-	p.active = r
+	if err := client.failure(); err != nil {
+		p.mu.Unlock()
+		return kit.TurnResult{}, err
+	}
+	p.active, p.settling = r, owner
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()

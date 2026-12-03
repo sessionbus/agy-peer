@@ -67,6 +67,11 @@ func TestInteractiveIdentityRehelloAndReplace(t *testing.T) {
 	if o.title != name {
 		t.Fatal("an omitted title erased the last reported native title")
 	}
+	long := strings.Repeat("title", 30)
+	status(testConversation, &long)
+	assertHello(testConversation, "")
+	status(testConversation, &name)
+	assertHello(testConversation, name)
 	o.queue, o.queuedBytes = []string{"original pending"}, len("original pending")
 	originalIdentity := o.identityCtx
 	status(nextConversation, nil)
@@ -163,6 +168,29 @@ func serveIdentityTest(c net.Conn, hellos chan<- kit.PeerIdentity) {
 			return
 		}
 		hellos <- req.Params
+	}
+}
+
+func TestStatuslineRunsIdentityCallbackWithDefaultDisplayDisabled(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := managedToolSettings([]string{`--settings={"statusLine":false}`}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := configureStatusline(dir, "/installed/agy-peer", filepath.Join(dir, "missing-user-config")); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	var settings struct {
+		StatusLine struct {
+			Enabled bool
+			Stack   *bool `json:"stack_with_default"`
+			Command string
+		}
+	}
+	if err != nil || json.Unmarshal(body, &settings) != nil || !settings.StatusLine.Enabled ||
+		settings.StatusLine.Stack == nil || *settings.StatusLine.Stack ||
+		!strings.Contains(settings.StatusLine.Command, "__statusline") {
+		t.Fatalf("disabled statusline was projected incorrectly: %s (%v)", body, err)
 	}
 }
 

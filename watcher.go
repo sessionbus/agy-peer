@@ -10,43 +10,40 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 )
 
-const watcherLeaseFilename = "watcher-lease.json"
+const watcherOwnerFilename = "watcher-owner.json"
+const watcherArmPattern = `watch-[0-9a-f]{32}`
 
-type watcherLease struct {
-	Directory string
-	SessionID string
+var watcherArm = regexp.MustCompile(`^` + watcherArmPattern + `$`)
+
+func watcherCommand(executable, directory, arm string) string {
+	return watcherCommandPrefix(executable, directory) + shellQuote(arm)
 }
 
-func watcherCommand(executable, directory string) string {
-	return shellQuote(executable) + " __watch " + shellQuote(directory)
+func watcherCommandPrefix(executable, directory string) string {
+	return shellQuote(executable) + " __watch " + shellQuote(directory) + " "
 }
 
 func watcherPermission(executable, directory string) string {
-	return "command(regex:^" + regexp.QuoteMeta(watcherCommand(executable, directory)) + "$)"
+	return "command(regex:^" + regexp.QuoteMeta(watcherCommandPrefix(executable, directory)) + "'" + watcherArmPattern + "'$)"
 }
 
-func writeWatcherLease(directory, watcher, id string) error {
-	return publishLaunchFile(directory, watcherLeaseFilename, watcherLease{Directory: filepath.Base(watcher), SessionID: id})
-}
-
-func RunLaunchWatcher(ctx context.Context, directory string, output io.Writer) error {
-	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
+func RunLaunchWatcher(ctx context.Context, directory, arm string, output io.Writer) error {
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || !watcherArm.MatchString(arm) {
 		return errors.New("invalid AGY watcher launch directory")
 	}
-	data, err := os.ReadFile(filepath.Join(directory, watcherLeaseFilename))
+	path := filepath.Join(directory, arm)
+	data, err := os.ReadFile(filepath.Join(path, watcherOwnerFilename))
 	if err != nil {
 		return err
 	}
-	var lease watcherLease
-	if json.Unmarshal(data, &lease) != nil || !strings.HasPrefix(lease.Directory, "watch-") ||
-		filepath.Base(lease.Directory) != lease.Directory {
+	var id string
+	if json.Unmarshal(data, &id) != nil {
 		return errors.New("invalid AGY watcher lease")
 	}
-	return RunWatcher(ctx, filepath.Join(directory, lease.Directory), lease.SessionID, output)
+	return RunWatcher(ctx, path, id, output)
 }
 
 // RunWatcher runs only as a native AGY daemon task. Completing with stdout

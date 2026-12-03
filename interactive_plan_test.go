@@ -18,6 +18,7 @@ func TestInteractiveLaunchAliases(t *testing.T) {
 	}{
 		{name: "short identity", args: []string{"-n", "review", "-g", "team", "--group=dev"}, peer: "review", groups: `["team","dev"]`},
 		{name: "group lists preserve case and order", args: []string{"-g", "team,review", "--group=Dev,Ops"}, groups: `["team","review","Dev","Ops"]`},
+		{name: "repeated group entries", args: []string{"-g", "team,review", "--group=team,Ops"}, groups: `["team","review","Ops"]`},
 		{name: "empty group in list", args: []string{"-g", "team,,review"}, invalid: true},
 		{name: "long identity and yolo", args: []string{"--name=review", "-yolo"}, native: []string{"--dangerously-skip-permissions"}, peer: "review", groups: `[]`},
 		{name: "split name and double dash yolo", args: []string{"--name", "review", "--yolo"}, native: []string{"--dangerously-skip-permissions"}, peer: "review", groups: `[]`},

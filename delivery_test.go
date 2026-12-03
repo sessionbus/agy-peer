@@ -18,6 +18,28 @@ import (
 
 const testConversation = "0a7aae25-c55e-4a0f-88c0-5c2a6c603923"
 
+func TestRetiredWatcherCommandCannotClaimReplacement(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", testConversation)
+	o := &interactiveOwner{
+		ctx: t.Context(), directory: t.TempDir(), id: testConversation,
+		peer: &kit.Peer{}, executable: "/test/agy-peer",
+	}
+	writeOwner(t, o.directory)
+	if o.armLocked() == "" {
+		t.Fatal("first arm failed")
+	}
+	old := filepath.Base(o.lease.path)
+	if o.armLocked() == "" {
+		t.Fatal("replacement arm failed")
+	}
+	if err := RunLaunchWatcher(t.Context(), o.directory, old, &bytes.Buffer{}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retired watcher started with its old arm: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(o.lease.path, "claim")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retired watcher claimed its replacement: %v", err)
+	}
+}
+
 func acknowledgedHook(o *interactiveOwner, request hookRequest) map[string]any {
 	output, delivery := o.hook(request)
 	o.finishHook(delivery, true)

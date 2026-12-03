@@ -63,6 +63,7 @@ type interactiveOwner struct {
 	lock         *host.SessionLock
 	id           string
 	peer         *kit.Peer
+	guard        *launchGuard
 	lease        *watchLease
 	busy, closed bool
 	queue        []string
@@ -209,11 +210,17 @@ func RunInteractive(ctx context.Context, args []string) error {
 		// interactive startup prompt so the stock editor remains untouched.
 		plan.Args = append([]string{"--prompt-interactive", "Initialize the Sessionbus peer listener for this conversation. Reply briefly when ready."}, plan.Args...)
 	}
-	command, guard, err := guardedCommand(self, plan.Path, plan.Args, hooks.Path, mcpEndpoint.Path)
+	command, guard, err := guardedCommand(self, plan.Path, plan.Args, owner.lock != nil, hooks.Path, mcpEndpoint.Path)
 	if err != nil {
 		return err
 	}
 	defer guard.close()
+	if owner.lock != nil {
+		command.ExtraFiles = append(command.ExtraFiles, owner.lock.File())
+	}
+	owner.mu.Lock()
+	owner.guard = guard
+	owner.mu.Unlock()
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	command.Env = append(plan.Env, hookEnv+"="+hooks.Path, endpointEnv+"="+mcpEndpoint.Path)
 	if err := ctx.Err(); err != nil {
@@ -222,7 +229,7 @@ func RunInteractive(ctx context.Context, args []string) error {
 	if err := command.Start(); err != nil {
 		return err
 	}
-	_ = guard.read.Close()
+	_ = guard.child.Close()
 	stop := context.AfterFunc(ctx, guard.stop)
 	defer stop()
 	return command.Wait()
@@ -267,12 +274,16 @@ func interactivePlan(native string, args, env []string) (host.ExecPlan, bool, er
 			return host.ExecPlan{}, false, err
 		}
 		split := make([]string, 0, len(groups))
+		seen := make(map[string]bool)
 		for _, group := range groups {
 			for _, part := range strings.Split(group, ",") {
 				if strings.TrimSpace(part) == "" {
 					return host.ExecPlan{}, false, errors.New("-g/--group contains an empty group")
 				}
-				split = append(split, part)
+				if !seen[part] {
+					split = append(split, part)
+					seen[part] = true
+				}
 			}
 		}
 		encoded, _ := json.Marshal(split)
@@ -493,7 +504,13 @@ func (o *interactiveOwner) armLocked() string {
 		}
 		o.lease = nil
 	}
-	path, err := os.MkdirTemp(o.directory, "watch-")
+	key, err := randomKey()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "AGY Sessionbus listener:", err)
+		return ""
+	}
+	path := filepath.Join(o.directory, "watch-"+key)
+	err = os.Mkdir(path, 0700)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "AGY Sessionbus listener:", err)
 		return ""
@@ -501,13 +518,13 @@ func (o *interactiveOwner) armLocked() string {
 	now := time.Now()
 	o.lease = &watchLease{path: path}
 	o.retryAt = now.Add(armTimeout)
-	if err := writeWatcherLease(o.directory, path, o.id); err != nil {
+	if err := publishLaunchFile(path, watcherOwnerFilename, o.id); err != nil {
 		_ = os.RemoveAll(path)
 		o.lease = nil
 		fmt.Fprintln(os.Stderr, "AGY Sessionbus listener:", err)
 		return ""
 	}
-	command := watcherCommand(o.executable, o.directory)
+	command := watcherCommand(o.executable, o.directory, filepath.Base(path))
 	return "Start the Sessionbus listener now with one run_command call. Set CommandLine to " +
 		command + ", Blocking to false, WaitMsBeforeAsync to 500, and IsDaemon to true. " +
 		"Then continue the current task. When the listener exits with a Sessionbus envelope, " +

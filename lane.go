@@ -42,6 +42,7 @@ type lane struct {
 	lock            *host.SessionLock
 	id, cwd         string
 	active          *laneRun
+	settling        *kit.Run
 	opened, closing bool
 	closeOnce       sync.Once
 	closeErr        error
@@ -150,13 +151,13 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	if err != nil {
 		return result, err
 	}
-	command, guard, err := guardedCommand(self, executable, args, p.endpoint.Path)
+	command, guard, err := guardedCommand(self, executable, args, true, p.endpoint.Path)
 	if err != nil {
 		return result, err
 	}
 	command.Dir, command.Stderr, command.Env = cwd, os.Stderr, childEnvironment()
 	child, input, output, err := host.StartChild(command, p.lock, p.endpoint.PrivateEndpoint)
-	_ = guard.read.Close()
+	_ = guard.child.Close()
 	if err != nil {
 		guard.stop()
 		return result, fmt.Errorf("start AGY ACP: %w", err)
@@ -305,11 +306,13 @@ func (p *lane) action(ctx context.Context, action string, args, _ json.RawMessag
 func (p *lane) watch(client *acpClient) {
 	<-client.done
 	p.mu.Lock()
-	opened, closing, run := p.opened, p.closing, p.active
+	opened, closing, run := p.opened, p.closing, p.settling
 	p.mu.Unlock()
 	if opened && !closing {
 		if run != nil {
-			<-run.owner.Done()
+			// The product callback may already have cleared the active slot.
+			// Keep the worker connected until the SDK publishes its result.
+			<-run.Done()
 		}
 		p.worker.Shutdown()
 	}

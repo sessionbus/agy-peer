@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -27,12 +27,18 @@ type guardedSocket struct {
 	Device, Inode uint64
 }
 
-type launchGuard struct {
-	read, write *os.File
+type guardSettings struct {
+	Sockets       []guardedSocket
+	InheritedLock bool
 }
 
-func guardedCommand(self, native string, args []string, paths ...string) (*exec.Cmd, *launchGuard, error) {
-	read, write, err := os.Pipe()
+type launchGuard struct {
+	child   *os.File
+	control *net.UnixConn
+}
+
+func guardedCommand(self, native string, args []string, inheritedLock bool, paths ...string) (*exec.Cmd, *launchGuard, error) {
+	child, control, err := guardSocketPair()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -42,73 +48,73 @@ func guardedCommand(self, native string, args []string, paths ...string) (*exec.
 			owned = append(owned, socket)
 		}
 	}
-	cleanup, _ := json.Marshal(owned)
+	cleanup, _ := json.Marshal(guardSettings{Sockets: owned, InheritedLock: inheritedLock})
 	command := exec.Command(self, append([]string{"__guard", string(cleanup), native}, args...)...)
-	command.ExtraFiles = []*os.File{read}
-	return command, &launchGuard{read: read, write: write}, nil
+	command.ExtraFiles = []*os.File{child}
+	return command, &launchGuard{child: child, control: control}, nil
 }
 
-func (g *launchGuard) stop() { _ = g.write.Close() }
+func (g *launchGuard) stop() { _ = g.control.Close() }
 
 func (g *launchGuard) close() {
-	_ = g.read.Close()
+	_ = g.child.Close()
 	g.stop()
 }
 
 // RunGuard retains the foreground group and terminal that native AGY would
-// otherwise inherit. The parent's write descriptor is never passed down.
+// otherwise inherit. The parent's socket endpoint is never passed down.
 func RunGuard(ctx context.Context, args []string) error {
 	if len(args) < 2 || !filepath.IsAbs(args[1]) {
 		return errors.New("AGY guard requires its owned native command")
 	}
-	var owned []guardedSocket
-	if err := json.Unmarshal([]byte(args[0]), &owned); err != nil || len(owned) > 2 {
+	var settings guardSettings
+	if err := json.Unmarshal([]byte(args[0]), &settings); err != nil || len(settings.Sockets) > 2 {
 		return errors.New("invalid AGY guard socket list")
 	}
 	if err := unix.SetNonblock(guardFD, true); err != nil {
 		return err
 	}
+	defer removeOwnedSockets(settings.Sockets)
 	unix.CloseOnExec(guardFD)
-	// The lane's inherited session lock is held by the guard until native
-	// reaping. Exclude it from the native child and its descendants.
-	if _, err := unix.FcntlInt(guardFD+1, unix.F_GETFD, 0); err == nil {
+	var lock *os.File
+	if settings.InheritedLock {
 		unix.CloseOnExec(guardFD + 1)
+		lock = os.NewFile(guardFD+1, "agy-native-session-lock")
+		defer lock.Close()
 	}
-	attestation := os.NewFile(guardFD, "agy-owner-lifetime")
-	var unused [1]byte
-	if _, err := unix.Read(guardFD, unused[:]); !errors.Is(err, unix.EAGAIN) {
-		attestation.Close()
-		removeOwnedSockets(owned)
+	var next [1]byte
+	if n, _, err := unix.Recvfrom(guardFD, next[:], unix.MSG_PEEK); (err == nil && n == 0) ||
+		(err != nil && !errors.Is(err, unix.EAGAIN)) {
 		return errors.New("AGY launch owner exited before native startup")
 	}
-	stopped := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(io.Discard, attestation)
-		close(stopped)
-	}()
-	defer func() {
-		_ = attestation.Close()
-		<-stopped
-	}()
+	controlFile := os.NewFile(guardFD, "agy-owner-control")
+	control, err := unixFileConn(controlFile)
+	_ = controlFile.Close()
+	if err != nil {
+		return err
+	}
+	defer control.Close()
 	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGHUP)
 	defer cancel()
 	// AGY receives these terminal signals directly in its foreground group.
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(interrupts)
-	select {
-	case <-stopped:
-		removeOwnedSockets(owned)
-		return errors.New("AGY launch owner exited before native startup")
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	command := exec.Command(args[1], args[2:]...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := command.Start(); err != nil {
 		return err
 	}
+	stopped, nativeDone, locksReleased := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go guardLocks(control, lock, stopped, nativeDone, locksReleased)
+	defer func() {
+		close(nativeDone)
+		_ = control.Close()
+		<-locksReleased
+	}()
 	reaped := make(chan error, 1)
 	go func() { reaped <- command.Wait() }()
 	select {
@@ -117,7 +123,6 @@ func RunGuard(ctx context.Context, args []string) error {
 	case <-ctx.Done():
 	case <-stopped:
 	}
-	defer removeOwnedSockets(owned)
 	select {
 	case err := <-reaped:
 		return err

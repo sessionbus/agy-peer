@@ -60,9 +60,10 @@ agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
 
 - `-n` or `--peer-name` supplies the initial Sessionbus roster name. Once AGY
   reports a native title, including one set through `/rename`, the roster
-  uses that title. Without a launch name or native title, address the peer by
-  its native ID or group. `-g` or `--group` accepts comma-separated groups and
-  can be repeated. Put these flags before `--`.
+  uses that title when it fits the Sessionbus name rules. Peers without a
+  roster name remain reachable by native ID or group. `-g` or `--group`
+  accepts comma-separated groups and can be repeated. Put these flags before
+  `--`.
 - `--resume UUID` selects the same native conversation as `--conversation UUID`.
   Starting with v0.1.1, the launcher forwards both spellings as `--conversation`.
   AGY's native `-r` also selects an existing conversation. Native utility and
@@ -101,6 +102,8 @@ MCP tool on its active Run. Earlier launch recipes can keep `--allow-sessionbus`
 in `open.arguments`. The adapter cancels other permission callbacks requiring
 human approval in the headless lane. Interactive YOLO aliases apply to the
 terminal launch. The Sessionbus lane name identifies the lane on the bus.
+AGY exposes native rename in the TUI. Its documented ACP interface gives
+the adapter no equivalent operation for setting a lane's native title.
 
 The managed tool takes an `action` and an `arguments` object. For example,
 `{"action":"spawn","arguments":{"product":"agy-peer","name":"agy-review","open":{}}}`

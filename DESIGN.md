@@ -32,7 +32,10 @@ A delivery that misses that boundary remains owned by the SDK/daemon.
 An uncertain write is never returned to the daemon for automatic replay.
 Cancellation is ordered against prompt writes and stops the native session.
 Transport loss yields an unavailable outcome when no native terminal was
-received. The Worker owns collection, acknowledgment, retirement and resume
+received. Loss of the last initialized MCP forwarder retires the lane. The
+adapter keeps the latest Run reference through SDK publication even after it
+closes active steering admission. Outstanding reads can still race worker
+retirement. The Worker owns collection, acknowledgment, retirement and resume
 policy. Resume requests the same native UUID and never replays bus input.
 
 Verification must cover launch and tool availability, live active delivery
@@ -55,6 +58,43 @@ Interactive native selection includes `--conversation`, `--resume`, and
 `-r`. Treat their following UUID as an option value. A selecting launch
 without a prompt therefore still arms the listener, and hooks for a
 different native conversation cannot claim that launch.
+
+An explicit UUID launch takes its native lock before starting AGY. The process
+guard retains that lock through native exit. On an in-terminal switch, both
+locks remain held until the owner updates the bus attachment. The shell's
+stock terminal receives input and terminal signals directly. After abnormal
+wrapper exit the guard reaps its child and unlinks its recorded private socket
+paths if they still refer to the same sockets.
+
+The ACP lane name is the bus name. AGY's documented ACP interface exposes no
+native title setter or automatic retitle control for lanes. This is the R5
+relaxation in the Sessionbus protocol. Interactive AGY titles appear when the
+native status line reports them and they fit the protocol's name field.
+
+An in-terminal switch can select an idle conversation before AGY runs its
+first listener setup invocation. During that interval an idle send can return
+`native_wake_not_ready`. The next native invocation can arm its listener. A
+short setup invocation handles this on fresh managed launches with no prompt.
+
+## Parity candidate checks on AGY 1.5.23
+
+On the permanent PDEV and UMKA installs, build `946aa0d` provided the bundled
+skill and managed MCP calls with ordinary permissions. PDEV observed native
+`/rename` update the roster on the same UUID, `/clear` replace the row, and
+`/resume` return to the original named row. A duplicate explicit resume was
+rejected before native startup. Two independent idle sends produced fresh
+replies in the stock terminal. The pre-invocation send after `/resume` returned
+`native_wake_not_ready`. The next invocation rearmed the listener.
+
+The UMKA stock terminal and headless lane each incorporated two active
+corrections into their original result. A lane closed and reopened the same
+native UUID with history recall, and native `cancelled` was followed by a
+successful Run. Direct-child content tracing delivered the real body and
+receipt. A file request and a cross-host offer/return matched their original
+bytes. Declining a separate offer completed with zero bytes moved. Killing
+only the owned interactive wrapper on PDEV reaped its stock AGY child and
+removed both private sockets. These checks cover Linux. The documented native
+ACP denial defect below remains applicable.
 
 ## UMKA verification on 2026-11-30
 
