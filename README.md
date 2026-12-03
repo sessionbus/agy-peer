@@ -5,9 +5,17 @@ Sessionbus lane worker for product `agy-peer`.
 
 ## Build and install
 
-You need Go 1.24 or newer, Antigravity CLI with native sign-in, and the
-Sessionbus daemon. Use the same login and native configuration you use
-for ordinary `agy`.
+You need Antigravity CLI with native sign-in and the Sessionbus daemon. Use
+the same login and native configuration you use for ordinary `agy`.
+
+Download the archive for your platform and extract it in an empty directory.
+Run the included installer from that directory. [Binary releases](https://github.com/sessionbus/agy-peer/releases)
+
+```sh
+./scripts/install ./agy-peer
+```
+
+To build from source, use Go 1.24 or newer.
 
 ```sh
 go build -trimpath -o dist/agy-peer ./cmd/agy-peer
@@ -51,5 +59,14 @@ one-time permission request for the managed Sessionbus tool. Other tool
 permissions follow the native policy and headless cancellation. Use
 `describe` for accepted launch fields.
 
-This is a development build. Consult [the design and verification
-status](DESIGN.md) for the native checks still required.
+### Known lane limitation
+
+On AGY 1.5.20 and 1.5.23, a tool denial can leave a concurrent correction
+pending and the lane Run stuck. To recover, use Sessionbus `interrupt` on the
+affected lane, then `wait` for the Run's `interrupted` result with native stop
+reason `cancelled`. The interrupt ends the current native task. Check the
+conversation before manually resending because the correction may already have
+taken effect. [Reproduction and release decision](DESIGN.md#native-acp-permission-denial-with-a-concurrent-prompt)
+
+See the live results and remaining native coverage in the
+[design and verification status](DESIGN.md).
