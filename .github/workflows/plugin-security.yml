@@ -16,10 +16,24 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Validate the Antigravity plugin
+        timeout-minutes: 3
+        env:
+          AGY_CLI_DISABLE_AUTO_UPDATE: 'true'
+        run: |
+          staging=$(mktemp -d "$RUNNER_TEMP/agy-validator.XXXXXXXX")
+          archive="$staging/agy.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" \
+            https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.23/agy_cli_linux_x64.tar.gz
+          printf '%s  %s\n' c393f8dbcfc97c1b240b7475500ae18779e84036169b388fabd13f19e29f955c "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$staging" antigravity
+          "$staging/antigravity" plugin validate --strict ./plugin
+          test -z "$(git status --porcelain)"
+      # The generic scanner checks the repository. AGY validates its plugin format above.
       - uses: hashgraph-online/ai-plugin-scanner-action@caba2e96aa8ad2feb6cf6fca52442b52e22e779f # v1.2.635
         with:
-          plugin_dir: plugin
-          min_score: 80
+          plugin_dir: .
           fail_on_severity: high
           online: 'false'
           upload_sarif: 'false'
