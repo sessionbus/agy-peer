@@ -193,6 +193,8 @@ func interactivePlan(native string, args, env []string) (host.ExecPlan, bool, er
 		switch {
 		case name == "--name":
 			projected[i] = "--peer-name" + strings.TrimPrefix(arg, "--name")
+		case name == "--resume":
+			projected[i] = "--conversation" + strings.TrimPrefix(arg, "--resume")
 		case arg == "-yolo" || arg == "--yolo":
 			projected[i] = "--dangerously-skip-permissions"
 		}

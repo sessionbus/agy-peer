@@ -55,14 +55,14 @@ installation succeeds.
 
 ```sh
 agy-peer -n agy-work -g peer-dev
-agy-peer --conversation NATIVE_CONVERSATION_UUID -g peer-dev
+agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
 ```
 
 - `-n` or `--peer-name` sets the Sessionbus roster name. `-g` or `--group`
   is repeatable. Put these flags before `--`. The v0.1.0 release supports
   both short forms.
-- Native selection flags such as `--conversation`, `--resume` and `-r`
-  reconnect to the selected native UUID. Native utility and print commands
+- `--resume UUID` is an alias for `--conversation UUID`. AGY's native `-r`
+  also selects an existing conversation. Native utility and print commands
   pass through to `agy` with their original arguments.
 - The native `--dangerously-skip-permissions` flag explicitly selects native
   approval bypass. Builds with launcher aliases also accept `--name` and
