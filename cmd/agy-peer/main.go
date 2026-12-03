@@ -33,6 +33,8 @@ func run() error {
 	}
 	if len(arguments) != 0 {
 		switch arguments[0] {
+		case "__guard":
+			return agy.RunGuard(ctx, arguments[1:])
 		case "__mcp":
 			return agy.RunMCP(ctx, os.Stdin, os.Stdout)
 		case "__hook":
@@ -40,11 +42,16 @@ func run() error {
 				return agy.RunHook(arguments[1], os.Stdin, os.Stdout)
 			}
 			return errors.New("AGY hook requires an event name")
-		case "__watch":
-			if len(arguments) == 3 {
-				return agy.RunWatcher(ctx, arguments[1], arguments[2], os.Stdout)
+		case "__statusline":
+			if len(arguments) == 2 {
+				return agy.RunStatusline(ctx, arguments[1], os.Stdin, os.Stdout)
 			}
-			return errors.New("AGY watcher requires its private directory and conversation ID")
+			return errors.New("AGY statusline requires its private launch directory")
+		case "__watch":
+			if len(arguments) == 2 {
+				return agy.RunLaunchWatcher(ctx, arguments[1], os.Stdout)
+			}
+			return errors.New("AGY watcher requires its private launch directory")
 		}
 	}
 	// The stock TUI handles foreground terminal interrupts itself.

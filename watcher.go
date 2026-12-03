@@ -4,12 +4,50 @@ package agy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 )
+
+const watcherLeaseFilename = "watcher-lease.json"
+
+type watcherLease struct {
+	Directory string
+	SessionID string
+}
+
+func watcherCommand(executable, directory string) string {
+	return shellQuote(executable) + " __watch " + shellQuote(directory)
+}
+
+func watcherPermission(executable, directory string) string {
+	return "command(regex:^" + regexp.QuoteMeta(watcherCommand(executable, directory)) + "$)"
+}
+
+func writeWatcherLease(directory, watcher, id string) error {
+	return publishLaunchFile(directory, watcherLeaseFilename, watcherLease{Directory: filepath.Base(watcher), SessionID: id})
+}
+
+func RunLaunchWatcher(ctx context.Context, directory string, output io.Writer) error {
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
+		return errors.New("invalid AGY watcher launch directory")
+	}
+	data, err := os.ReadFile(filepath.Join(directory, watcherLeaseFilename))
+	if err != nil {
+		return err
+	}
+	var lease watcherLease
+	if json.Unmarshal(data, &lease) != nil || !strings.HasPrefix(lease.Directory, "watch-") ||
+		filepath.Base(lease.Directory) != lease.Directory {
+		return errors.New("invalid AGY watcher lease")
+	}
+	return RunWatcher(ctx, filepath.Join(directory, lease.Directory), lease.SessionID, output)
+}
 
 // RunWatcher runs only as a native AGY daemon task. Completing with stdout
 // lets AGY notify its own model. The launcher never accesses AGY's RPC auth.

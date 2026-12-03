@@ -1,8 +1,12 @@
 # AGY peer and lane boundaries
 
 The peer runs the user's stock Antigravity terminal with its existing login,
-settings and permissions. The launcher owns one private endpoint and one
-Sessionbus attachment for the native conversation identified by its hook.
+settings and permissions. The launcher owns private hook and MCP endpoints
+and one Sessionbus attachment for the active native conversation. The first
+invocation hook establishes attachment. The native status line reports title
+and conversation changes. A title update reasserts the same identity and a
+conversation switch moves the attachment. Unattempted input can be handed to
+its original conversation when the user returns to it in that launch.
 Native utility and print commands pass through. Ordinary AGY launches have
 no Sessionbus owner. The SDK owns reconnect, peer routing and transfers.
 
@@ -11,9 +15,12 @@ native admission path. At PreInvocation or PostInvocation it may hand off
 the oldest pending messages to the matching native conversation. At idle,
 the one-shot native daemon reads its private mailbox and exits, which makes
 AGY wake its own conversation with the daemon output. Both routes acquire
-ownership under the same lock. Once committed to a mailbox or hook response,
-an input is never retried. An uncommitted input stays pending across missed
-hook opportunities. A newly probed daemon allows subsequent idle messages.
+ownership under the same lock. Creating the one-shot mailbox commits its
+batch. The hook helper reports whether it wrote any native stdout. An
+incomplete helper response or a confirmed zero-byte stdout write leaves the
+claimed input pending. A positive stdout write or loss of the confirmation
+after a complete helper response retires the attempted batch. Messages can
+still enter the FIFO while the committed mailbox is waking the conversation.
 The adapter adds only the command mechanics for arming that daemon. No
 AGY language-server credentials are used.
 
@@ -37,12 +44,12 @@ build and native version. A full release matrix remains open.
 
 The native smoke on AGY 1.5.18 identified a permission boundary. The MCP
 endpoint initialized and AGY called its tool, but requests for human approval
-were cancelled in the headless adapter. A caller can opt in to approving
-only the managed Sessionbus tool for one lane. The ACP child must identify
-the owned UUID and exact programmatic tool and offer allow_once. Missing,
-unknown, ambiguous and other requests still cancel. No global AGY policy
-changes or all-tools bypass are needed. A cancelled permission is visible
-in the Run outcome, even when AGY reports end_turn with no answer.
+were cancelled in the headless adapter. The lane now approves only the managed
+Sessionbus tool, using `allow_once` for a single option on its current owned
+Run. The adapter verifies the conversation and Run again at its serialized ACP
+write. Missing, unknown, ambiguous and other requests still cancel. A cancelled
+permission is visible in the Run outcome when AGY reports end_turn with no
+answer.
 
 Interactive native selection includes `--conversation`, `--resume`, and
 `-r`. Treat their following UUID as an option value. A selecting launch

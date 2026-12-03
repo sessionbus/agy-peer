@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -38,13 +37,12 @@ type lane struct {
 	mu              sync.Mutex
 	client          *acpClient
 	child           *host.Child
-	command         *exec.Cmd
+	guard           *launchGuard
 	endpoint        *laneEndpoint
 	lock            *host.SessionLock
 	id, cwd         string
 	active          *laneRun
 	opened, closing bool
-	allowSessionbus bool
 	closeOnce       sync.Once
 	closeErr        error
 }
@@ -84,7 +82,7 @@ func (*lane) Hello(context.Context) (kit.HelloDescription, error) {
 			{Name: "--agent", Description: "Select a native AGY agent", TakesValue: true},
 			{Name: "--sandbox", Description: "Enable Antigravity's terminal sandbox"},
 			{Name: "--disable-telemetry", Description: "Disable native telemetry"},
-			{Name: "--allow-sessionbus", Description: "Approve the managed Sessionbus MCP tool when AGY asks for one-time permission"},
+			{Name: "--allow-sessionbus", Description: "Compatibility flag for older launch recipes; the managed tool already receives one-time approval"},
 		},
 	}, nil
 }
@@ -98,12 +96,11 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 		return result, err
 	}
 	nativeArgs := []string{"acp", "--stdio"}
-	// Walk the validated argv by native option arity: a value that happens
-	// to look like our wrapper option is never treated as an approval.
+	// Retain the old option in saved launch recipes without forwarding it.
+	// A flag-shaped native option value is still a value.
 	for i := 0; i < len(args); i++ {
 		name, _, attached := strings.Cut(args[i], "=")
 		if name == "--allow-sessionbus" {
-			p.allowSessionbus = true
 			continue
 		}
 		nativeArgs = append(nativeArgs, args[i])
@@ -153,14 +150,19 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	if err != nil {
 		return result, err
 	}
-	command := exec.Command(executable, args...)
+	command, guard, err := guardedCommand(self, executable, args, p.endpoint.Path)
+	if err != nil {
+		return result, err
+	}
 	command.Dir, command.Stderr, command.Env = cwd, os.Stderr, childEnvironment()
 	child, input, output, err := host.StartChild(command, p.lock, p.endpoint.PrivateEndpoint)
+	_ = guard.read.Close()
 	if err != nil {
+		guard.stop()
 		return result, fmt.Errorf("start AGY ACP: %w", err)
 	}
 	p.mu.Lock()
-	p.child, p.command, p.cwd = child, command, cwd
+	p.child, p.guard, p.cwd = child, guard, cwd
 	client := newDuplexACP(input, output, p.receive, p.answer)
 	p.client = client
 	p.mu.Unlock()
@@ -230,7 +232,15 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.endpoint.live() || client.failure() != nil || p.closing {
+	if client.failure() != nil || p.closing || !p.endpoint.monitorLane(func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if !p.closing {
+			// The MCP serving goroutine must not wait for its own endpoint.
+			// Native transport retirement lets watch and the Worker close it.
+			client.fail(errors.New("AGY Sessionbus MCP forwarder ended"))
+		}
+	}) {
 		return result, errors.New("AGY lane lost its native connection during Open")
 	}
 	p.id, p.opened = id, true
@@ -278,7 +288,7 @@ func configureSession(ctx context.Context, client *acpClient, id string, opened 
 	return nil
 }
 
-func (p *lane) action(ctx context.Context, action string, args json.RawMessage) (json.RawMessage, error) {
+func (p *lane) action(ctx context.Context, action string, args, _ json.RawMessage) (json.RawMessage, error) {
 	p.mu.Lock()
 	open, cwd := p.opened && !p.closing, p.cwd
 	p.mu.Unlock()
@@ -309,22 +319,33 @@ func (p *lane) Close(ctx context.Context, _ kit.SessionCloseRequest) error {
 	p.closeOnce.Do(func() {
 		p.mu.Lock()
 		p.closing = true
-		endpoint, child, client, cmd, lock := p.endpoint, p.child, p.client, p.command, p.lock
+		opened := p.opened
+		endpoint, child, client, guard, lock := p.endpoint, p.child, p.client, p.guard, p.lock
 		p.mu.Unlock()
-		if endpoint != nil {
-			p.closeErr = endpoint.Close()
-		}
 		if child != nil {
+			defer guard.stop()
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			_ = client.close()
+			if !opened || ctx.Err() != nil || client.endInput(ctx) != nil {
+				_ = client.close()
+			}
 			select {
 			case <-child.Done():
 			case <-ctx.Done():
-				_ = cmd.Process.Kill()
+				_ = client.close()
+				guard.stop()
+				p.closeErr = fmt.Errorf("AGY native exit did not settle: %w", ctx.Err())
 			}
 			_ = child.Wait()
-			<-client.done
+			select {
+			case <-client.done:
+			case <-ctx.Done():
+				_ = client.close()
+				<-client.done
+			}
+		}
+		if endpoint != nil {
+			p.closeErr = errors.Join(p.closeErr, endpoint.Close())
 		}
 		if lock != nil {
 			p.closeErr = errors.Join(p.closeErr, lock.Close())

@@ -18,7 +18,7 @@ const managedToolPermission = "mcp(sessionbus-agy_sessionbus/sessionbus)"
 // AGY applies the last --settings argument. Compose the exact allow rule into
 // that document and let AGY combine it with its installed permission scopes.
 // The owner directory is private and remains alive through native process exit.
-func managedToolSettings(args []string, directory string) ([]string, error) {
+func managedToolSettings(args []string, directory string, additionalRules ...string) ([]string, error) {
 	native := make([]string, 0, len(args)+1)
 	var caller string
 	for i := 0; i < len(args); i++ {
@@ -76,8 +76,10 @@ func managedToolSettings(args []string, directory string) ([]string, error) {
 			return nil, errors.New("AGY --settings permissions.allow must contain a string array")
 		}
 	}
-	if !slices.Contains(allow, managedToolPermission) {
-		allow = append(allow, managedToolPermission)
+	for _, rule := range append([]string{managedToolPermission}, additionalRules...) {
+		if !slices.Contains(allow, rule) {
+			allow = append(allow, rule)
+		}
 	}
 	permissions["allow"], _ = json.Marshal(allow)
 	settings["permissions"], _ = json.Marshal(permissions)
