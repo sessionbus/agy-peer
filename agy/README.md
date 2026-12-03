@@ -98,8 +98,10 @@ starts a lane that can use the managed tool.
 Use Sessionbus `run` to submit work or `start` to get its Run ID immediately.
 `status` and `wait` read retained state. Use `ack` after collecting the terminal
 result. `interrupt` requests native cancellation. `close` retires the worker.
-Use `spawn` with `resume_session_id` to reopen the same native conversation and
-its history. `forget` removes the daemon's resume record.
+Use `spawn` with `resume_session_id` to reopen a durable offline lane with the
+same native conversation and history. `forget` removes the daemon's resume
+record. See the [Sessionbus protocol](https://github.com/sessionbus/sessionbus/blob/main/bus/docs/PROTOCOL.md)
+for lane policies and result states.
 Peers and lanes use the same Sessionbus file-transfer actions. `written` is a
 delivery receipt, so check the native reply or tool result for actual execution.
 A `rejected` receipt with reason `no_receipt` leaves the outcome uncertain.
