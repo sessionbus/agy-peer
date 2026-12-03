@@ -34,8 +34,9 @@ Cancellation is ordered against prompt writes and stops the native session.
 Transport loss yields an unavailable outcome when no native terminal was
 received. Loss of the last initialized MCP forwarder retires the lane. The
 adapter keeps the latest Run reference through SDK publication even after it
-closes active steering admission. Outstanding reads can still race worker
-retirement. The Worker owns collection, acknowledgment, retirement and resume
+closes active steering admission. Its close request allows the SDK to drain
+already admitted reads before retiring the worker. The Worker owns collection,
+acknowledgment, retirement and resume
 policy. Resume requests the same native UUID and never replays bus input.
 
 Verification must cover launch and tool availability, live active delivery

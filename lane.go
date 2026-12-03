@@ -306,15 +306,34 @@ func (p *lane) action(ctx context.Context, action string, args, _ json.RawMessag
 func (p *lane) watch(client *acpClient) {
 	<-client.done
 	p.mu.Lock()
-	opened, closing, run := p.opened, p.closing, p.settling
+	opened, closing, run, id := p.opened, p.closing, p.settling, p.id
 	p.mu.Unlock()
-	if opened && !closing {
-		if run != nil {
-			// The product callback may already have cleared the active slot.
-			// Keep the worker connected until the SDK publishes its result.
-			<-run.Done()
+	if !opened || closing {
+		return
+	}
+	if run != nil {
+		// The product callback may already have cleared the active slot.
+		// Keep the worker connected until the SDK publishes its result.
+		<-run.Done()
+	}
+	p.mu.Lock()
+	closing = p.closing
+	p.mu.Unlock()
+	if closing {
+		return
+	}
+	defer p.worker.Shutdown()
+	// An ordinary close lets the SDK finish pending reads of that result.
+	// Losing the close response as this worker disconnects is harmless.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.worker.Caller().Close(ctx, kit.SessionCloseRequest{SessionID: id}); err != nil {
+		// A caller may already have won close admission. Give that close
+		// the same bounded opportunity to drain its accepted reads.
+		select {
+		case <-p.worker.Closed():
+		case <-ctx.Done():
 		}
-		p.worker.Shutdown()
 	}
 }
 
