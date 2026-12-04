@@ -109,6 +109,11 @@ terminal launch. The Sessionbus lane name identifies the lane on the bus.
 AGY exposes native rename in the TUI. Its documented ACP interface gives
 the adapter no equivalent operation for setting a lane's native title.
 
+Lanes require AGY's ACP embedded context capability. Sessionbus messages use
+an embedded text resource to keep slash-command text literal. The resource
+retains the Sessionbus sender and message ID. AGY still records the outer ACP
+prompt as user input. Ordinary controller Run prompts use native ACP text.
+
 The managed tool takes an `action` and an `arguments` object. For example,
 `{"action":"spawn","arguments":{"product":"agy-peer","name":"agy-review","open":{}}}`
 starts a lane that can use the managed tool.

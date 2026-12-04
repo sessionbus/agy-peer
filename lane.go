@@ -176,6 +176,9 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 		AgentCapabilities struct {
 			LoadSession         bool                       `json:"loadSession"`
 			SessionCapabilities map[string]json.RawMessage `json:"sessionCapabilities"`
+			PromptCapabilities  struct {
+				EmbeddedContext bool `json:"embeddedContext"`
+			} `json:"promptCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 	if err = client.call(ctx, "initialize", map[string]any{
@@ -185,6 +188,9 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	}
 	if init.ProtocolVersion != 1 || init.AgentInfo.Name != "Antigravity ACP Server" {
 		return result, errors.New("ACP initialize did not identify Antigravity")
+	}
+	if !init.AgentCapabilities.PromptCapabilities.EmbeddedContext {
+		return result, errors.New("AGY ACP embedded context is required for Sessionbus lane messages")
 	}
 	method := "session/new"
 	params := map[string]any{"cwd": cwd, "mcpServers": []any{map[string]any{

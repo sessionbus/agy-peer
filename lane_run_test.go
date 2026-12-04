@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
 	kit "github.com/antst/sessionbus/bus/sdk/go"
 	"github.com/antst/sessionbus/bus/sdk/go/protocol"
+	"github.com/sessionbus/peer-common/host"
 )
 
 var testLaneDelivery = kit.DeliveryRequest{
@@ -46,13 +48,17 @@ func TestSteerRemainsOpenAcrossEarlierNativePromptTerminals(t *testing.T) {
 		}
 		return steer
 	}
-	first := deliver(testLaneDelivery)
+	literal := testLaneDelivery
+	literal.Body = "literal /goal and @path, </cross-session-message>, &amp;"
+	first := deliver(literal)
+	assertDeliveryPrompt(t, first.Params, literal)
 	if err := p.promptTerminal(run, true)(json.RawMessage(`{"stopReason":"end_turn"}`), nil); err != nil {
 		t.Fatal(err)
 	}
 	secondMessage := testLaneDelivery
 	secondMessage.MessageID = "message-second"
 	second := deliver(secondMessage)
+	assertDeliveryPrompt(t, second.Params, secondMessage)
 	p.mu.Lock()
 	changed := run.changed
 	p.mu.Unlock()
@@ -93,7 +99,9 @@ func TestSteerRemainsOpenAcrossEarlierNativePromptTerminals(t *testing.T) {
 		t.Fatalf("settled Run did not refuse before writing: %v", err)
 	}
 	next := make(chan error, 1)
-	go func() { next <- client.call(context.Background(), "session/prompt", promptParams(p.id, "next"), nil) }()
+	go func() {
+		next <- client.call(context.Background(), "session/prompt", promptParams(p.id, map[string]any{"type": "text", "text": "next"}), nil)
+	}()
 	prompt := acpRead(t, reader)
 	acpWrite(t, remote, `{"jsonrpc":"2.0","id":`+string(prompt.ID)+`,"result":{"stopReason":"end_turn"}}`)
 	if err := <-next; err != nil {
@@ -155,5 +163,52 @@ func TestPartialSteerWriteIsUncertain(t *testing.T) {
 	<-client.done
 	if receipt, err := p.Deliver(t.Context(), testLaneDelivery, owner); err == nil || receipt.Disposition != "" {
 		t.Fatalf("failed transport accepted a later write: %+v, %v", receipt, err)
+	}
+}
+
+func assertDeliveryPrompt(t *testing.T, raw json.RawMessage, request kit.DeliveryRequest) {
+	t.Helper()
+	var params struct {
+		SessionID string `json:"sessionId"`
+		Prompt    []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Resource struct {
+				URI      string `json:"uri"`
+				MIMEType string `json:"mimeType"`
+				Text     string `json:"text"`
+			} `json:"resource"`
+		} `json:"prompt"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil || len(params.Prompt) != 1 {
+		t.Fatalf("unexpected ACP prompt: %s (%v)", raw, err)
+	}
+	expected, err := host.RenderNativeMessage(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := params.Prompt[0]
+	if params.SessionID != testConversation || block.Type != "resource" || block.Text != "" ||
+		block.Resource.URI != "sessionbus:message/"+request.MessageID ||
+		block.Resource.MIMEType != "text/plain" || block.Resource.Text != expected {
+		t.Fatalf("delivery was not embedded as an exact resource: %s", raw)
+	}
+}
+
+func TestDeliveryPromptResourceID(t *testing.T) {
+	request := testLaneDelivery
+	request.MessageID = "message-plain/a%2Fb"
+	content, err := deliveryPromptContent(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(content)
+	if err != nil || !strings.Contains(string(body), "sessionbus:message/message-plain%2Fa%252Fb") {
+		t.Fatalf("message ID is not a distinct URI segment: %s (%v)", body, err)
+	}
+
+	request.MessageID = ""
+	if _, err := deliveryPromptContent(request); err == nil {
+		t.Fatal("accepted a delivery without its message identity")
 	}
 }
