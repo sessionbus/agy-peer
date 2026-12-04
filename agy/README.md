@@ -51,6 +51,11 @@ settings. If native plugin installation fails, resolve the native error and
 re-run the installer. The binary replacement runs only after native plugin
 installation succeeds. The native plugin includes the `sessionbus` skill.
 
+To advertise AGY in the Sessionbus host roster, add `agy-peer` to the
+daemon's existing `SESSIONBUS_PRODUCTS` list and restart the daemon. The
+daemon uses its own PATH for direct `describe` and `spawn` requests.
+[Configure advertised products](https://github.com/sessionbus/sessionbus#configure-advertised-products).
+
 ## Interactive use
 
 ```sh
