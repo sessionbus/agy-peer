@@ -30,6 +30,7 @@ type guardedSocket struct {
 type guardSettings struct {
 	Sockets       []guardedSocket
 	InheritedLock bool
+	Directory     *guardedDirectory `json:",omitempty"`
 }
 
 type launchGuard struct {
@@ -37,18 +38,25 @@ type launchGuard struct {
 	control *net.UnixConn
 }
 
-func guardedCommand(self, native string, args []string, inheritedLock bool, paths ...string) (*exec.Cmd, *launchGuard, error) {
+func guardedCommand(self, native string, args []string, inheritedLock bool, directory string, paths ...string) (*exec.Cmd, *launchGuard, error) {
+	settings := guardSettings{InheritedLock: inheritedLock}
+	if directory != "" {
+		data, err := inspectGuardedDirectory(directory)
+		if err != nil {
+			return nil, nil, err
+		}
+		settings.Directory = &data
+	}
 	child, control, err := guardSocketPair()
 	if err != nil {
 		return nil, nil, err
 	}
-	owned := make([]guardedSocket, 0, len(paths))
 	for _, path := range paths {
 		if socket, ok := inspectGuardedSocket(path); ok {
-			owned = append(owned, socket)
+			settings.Sockets = append(settings.Sockets, socket)
 		}
 	}
-	cleanup, _ := json.Marshal(guardSettings{Sockets: owned, InheritedLock: inheritedLock})
+	cleanup, _ := json.Marshal(settings)
 	command := exec.Command(self, append([]string{"__guard", string(cleanup), native}, args...)...)
 	command.ExtraFiles = []*os.File{child}
 	return command, &launchGuard{child: child, control: control}, nil
@@ -73,6 +81,23 @@ func RunGuard(ctx context.Context, args []string) error {
 	}
 	if err := unix.SetNonblock(guardFD, true); err != nil {
 		return err
+	}
+	if settings.Directory != nil {
+		address, err := unix.Getpeername(guardFD)
+		_, unixPeer := address.(*unix.SockaddrUnix)
+		socketType, socketErr := unix.GetsockoptInt(guardFD, unix.SOL_SOCKET, unix.SO_TYPE)
+		if err != nil || !unixPeer || socketErr != nil || socketType != unix.SOCK_STREAM {
+			return errors.New("invalid AGY guard control socket")
+		}
+		if current, err := inspectGuardedDirectory(settings.Directory.Path); err != nil || current != *settings.Directory {
+			return errors.New("AGY guard launch directory changed")
+		}
+		anchor, err := settings.Directory.open()
+		if err != nil {
+			return err
+		}
+		defer anchor.Close()
+		defer settings.Directory.remove()
 	}
 	defer removeOwnedSockets(settings.Sockets)
 	unix.CloseOnExec(guardFD)
