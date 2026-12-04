@@ -34,13 +34,28 @@ type laneRun struct {
 	failure                     error
 	output                      strings.Builder
 	truncated                   bool
-	permissionDenied            bool
+	permissionDenied            bool // No assistant text has followed the latest denial boundary.
+	deniedToolCall              string
 	changed                     chan struct{}
 }
 
 func (r *laneRun) signal() {
 	close(r.changed)
 	r.changed = make(chan struct{})
+}
+
+func (r *laneRun) terminalResult() kit.TurnResult {
+	result := kit.TurnResult{
+		Outcome: "completed", Result: r.output.String(),
+		Truncated: r.truncated, NativeStopReason: r.reason,
+	}
+	switch {
+	case r.reason == "cancelled":
+		result.Outcome = "interrupted"
+	case r.reason != "end_turn" || r.failure != nil || r.permissionDenied:
+		result.Outcome = "failed"
+	}
+	return result
 }
 
 func promptParams(id string, content map[string]any) map[string]any {
@@ -137,14 +152,7 @@ func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.
 	for {
 		p.mu.Lock()
 		if r.originalFinished && r.pending == 0 {
-			result := kit.TurnResult{Result: r.output.String(), Truncated: r.truncated, NativeStopReason: r.reason}
-			result.Outcome = "completed"
-			switch {
-			case r.reason == "cancelled":
-				result.Outcome = "interrupted"
-			case r.reason != "end_turn" || r.failure != nil || (r.permissionDenied && result.Result == ""):
-				result.Outcome = "failed"
-			}
+			result := r.terminalResult()
 			err := r.failure
 			p.mu.Unlock()
 			if receiptErr != nil {
@@ -294,21 +302,45 @@ func (p *lane) receive(method string, raw json.RawMessage) {
 	var update struct {
 		SessionID string `json:"sessionId"`
 		Update    struct {
-			Kind    string          `json:"sessionUpdate"`
-			Content json.RawMessage `json:"content"`
+			Kind       string          `json:"sessionUpdate"`
+			ToolCallID string          `json:"toolCallId"`
+			Status     string          `json:"status"`
+			Content    json.RawMessage `json:"content"`
 		} `json:"update"`
 	}
-	if json.Unmarshal(raw, &update) != nil || update.Update.Kind != "agent_message_chunk" {
+	if json.Unmarshal(raw, &update) != nil {
 		return
 	}
+	event := update.Update
 	var content struct{ Type, Text string }
-	if json.Unmarshal(update.Update.Content, &content) != nil || content.Type != "text" {
+	switch event.Kind {
+	case "agent_message_chunk":
+		if json.Unmarshal(event.Content, &content) != nil || content.Type != "text" || content.Text == "" {
+			return
+		}
+	case "tool_call_update":
+		if event.Status != "failed" || event.ToolCallID == "" {
+			return
+		}
+	default:
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	r := p.active
-	if r == nil || !r.submitted || r.pending == 0 || update.SessionID != p.id || r.truncated {
+	if r == nil || !r.submitted || r.pending == 0 || update.SessionID != p.id {
+		return
+	}
+	if event.Kind == "tool_call_update" {
+		// Native failure confirms the denial after any in-flight text.
+		if r.deniedToolCall == event.ToolCallID {
+			r.permissionDenied = true
+			r.deniedToolCall = ""
+		}
+		return
+	}
+	r.permissionDenied = false
+	if r.truncated {
 		return
 	}
 	available := maxACPFrame - r.output.Len()
@@ -331,6 +363,7 @@ func (p *lane) answer(method string, raw json.RawMessage) (*acpResponse, error) 
 		SessionID string `json:"sessionId"`
 		ToolCall  struct {
 			Name string `json:"name"`
+			ID   string `json:"toolCallId"`
 		} `json:"toolCall"`
 		Options []struct {
 			ID   string `json:"optionId"`
@@ -366,6 +399,7 @@ func (p *lane) answer(method string, raw json.RawMessage) (*acpResponse, error) 
 				outcome = map[string]string{"outcome": "selected", "optionId": selected}
 			} else {
 				run.permissionDenied = true
+				run.deniedToolCall = request.ToolCall.ID
 			}
 		}
 		return map[string]any{"outcome": outcome}, nil

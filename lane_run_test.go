@@ -140,6 +140,65 @@ func TestSteerCapacityIsReusable(t *testing.T) {
 	}
 }
 
+func TestLaneResultAfterPermissionDenial(t *testing.T) {
+	const text = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + testConversation + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"text"}}}}`
+	const failed = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + testConversation + `","update":{"sessionUpdate":"tool_call_update","toolCallId":"command-1","status":"failed","content":[]}}}`
+	const unrelated = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + testConversation + `","update":{"sessionUpdate":"tool_call_update","toolCallId":"other-command","status":"failed"}}}`
+	wrongSession := strings.Replace(failed, testConversation, "1821c43b-74e3-469e-898e-dafa388e4564", 1)
+	for _, tc := range []struct {
+		name        string
+		afterDenial []string
+		denyAgain   bool
+		stop        string
+		wantOutcome string
+		wantText    string
+	}{
+		{name: "earlier text alone", stop: "end_turn", wantOutcome: "failed", wantText: "text"},
+		{name: "text before native denial", afterDenial: []string{text, failed}, stop: "end_turn", wantOutcome: "failed", wantText: "texttext"},
+		{name: "text after native denial", afterDenial: []string{failed, text, failed, unrelated}, stop: "end_turn", wantOutcome: "completed", wantText: "texttext"},
+		{name: "unrelated failure updates do not erase text", afterDenial: []string{text, unrelated, wrongSession}, stop: "end_turn", wantOutcome: "completed", wantText: "texttext"},
+		{name: "a second denial invalidates prior recovery", afterDenial: []string{failed, text}, denyAgain: true, stop: "end_turn", wantOutcome: "failed", wantText: "texttext"},
+		{name: "native cancellation remains interrupted", afterDenial: []string{failed}, stop: "cancelled", wantOutcome: "interrupted", wantText: "text"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := &kit.Run{}
+			run := &laneRun{owner: owner, submitted: true, pending: 1, changed: make(chan struct{})}
+			p := &lane{active: run, id: testConversation}
+			client, remote, reader := duplexFixture(t, p.receive, p.answer)
+			_ = remote.SetDeadline(time.Now().Add(3 * time.Second))
+			done := make(chan error, 1)
+			go func() {
+				done <- client.request(t.Context(), "session/prompt", nil, nil, nil, nil, p.promptTerminal(run, true))
+			}()
+			prompt := acpRead(t, reader)
+			acpWrite(t, remote, text)
+			deny := func(id, tool string) {
+				t.Helper()
+				acpWrite(t, remote, `{"jsonrpc":"2.0","id":`+id+`,"method":"session/request_permission","params":{"sessionId":"`+testConversation+`","toolCall":{"name":"run_command","toolCallId":"`+tool+`"},"options":[{"optionId":"allow","kind":"allow_once"}]}}`)
+				response := acpRead(t, reader)
+				if string(response.ID) != id || response.Error != nil || string(response.Result) != `{"outcome":{"outcome":"cancelled"}}` {
+					t.Fatalf("unexpected native permission response: %+v", response)
+				}
+			}
+			deny("9", "command-1")
+			for _, frame := range tc.afterDenial {
+				acpWrite(t, remote, frame)
+			}
+			if tc.denyAgain {
+				deny("10", "command-2")
+			}
+			acpWrite(t, remote, `{"jsonrpc":"2.0","id":`+string(prompt.ID)+`,"result":{"stopReason":"`+tc.stop+`"}}`)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			result := run.terminalResult()
+			if result.Outcome != tc.wantOutcome || result.Result != tc.wantText || result.NativeStopReason != tc.stop {
+				t.Fatalf("terminal result = %+v, want outcome %q, text %q, native reason %q", result, tc.wantOutcome, tc.wantText, tc.stop)
+			}
+		})
+	}
+}
+
 func TestPartialSteerWriteIsUncertain(t *testing.T) {
 	owner := &kit.Run{}
 	run := &laneRun{owner: owner, submitted: true, pending: 1, changed: make(chan struct{})}
