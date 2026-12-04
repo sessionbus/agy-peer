@@ -23,7 +23,7 @@ installer shell.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sessionbus/agy-peer/main/scripts/install-agy.sh |
-  SESSIONBUS_VERSION=v0.1.1 sh
+  SESSIONBUS_VERSION=v0.1.2 sh
 ```
 
 For a trusted mirror, set `SESSIONBUS_DOWNLOAD_ROOT` to the directory URL for
