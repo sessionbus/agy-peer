@@ -45,18 +45,6 @@ func (o *interactiveOwner) observeStatusLocked() {
 		return
 	}
 	if id == o.id {
-		// Native Esc can leave no Stop hook. Recover only from a new work
-		// sample followed by native idle on this owned conversation.
-		if o.busy && o.invokedAt != 0 && status.ObservedAt > max(o.invokedAt, o.workedAt) {
-			switch status.AgentState {
-			case "working", "tool_use":
-				o.workedAt = status.ObservedAt
-			case "idle":
-				if o.workedAt != 0 {
-					o.busy = false
-				}
-			}
-		}
 		if o.peer != nil && status.Title != nil {
 			title := o.nativeBusTitle(id, *status.Title)
 			if title != o.title {
@@ -235,7 +223,6 @@ func (o *interactiveOwner) parkLocked() {
 		o.lease = nil
 	}
 	o.busy, o.retryAt, o.wakeUntil = false, time.Time{}, time.Time{}
-	o.invokedAt, o.workedAt = 0, 0
 }
 
 func (o *interactiveOwner) retireLocked() {
