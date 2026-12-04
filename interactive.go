@@ -405,7 +405,20 @@ func (o *interactiveOwner) hook(req hookRequest) (map[string]any, *hookDelivery)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.observeStatusLocked()
-	if o.closed || (o.expectedID != "" && o.expectedID != id) || (o.id != "" && o.id != id) ||
+	if o.closed {
+		return output, nil
+	}
+	if req.Event == "PreInvocation" && !o.attached && o.expectedID != "" && o.expectedID != id &&
+		o.status.ConversationID != nil && *o.status.ConversationID == id {
+		// Native can fall back to a new conversation after a failed resume.
+		// Stop only a turn for the UUID the stock terminal currently reports.
+		output["terminationBehavior"] = "terminate"
+		output["injectSteps"] = []map[string]any{{"errorMessage": map[string]string{
+			"userMessage": fmt.Sprintf("AGY opened conversation %s instead of the requested %s. Use /resume to select the original conversation or quit and relaunch with its ID.", id, o.expectedID),
+		}}}
+		return output, nil
+	}
+	if (o.expectedID != "" && o.expectedID != id) || (o.id != "" && o.id != id) ||
 		(o.status.ConversationID != nil && *o.status.ConversationID != id) {
 		// A process-scoped plugin may also see a native child conversation.
 		// A different UUID cannot inherit the bound peer's inbox.

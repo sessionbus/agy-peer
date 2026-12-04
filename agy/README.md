@@ -66,8 +66,12 @@ agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
   `--`.
 - `--resume UUID` selects the same native conversation as `--conversation UUID`.
   Starting with v0.1.1, the launcher forwards both spellings as `--conversation`.
-  AGY's native `-r` also selects an existing conversation. Native utility and
-  print commands pass through to `agy` with their original arguments.
+  AGY's native `-r` also selects an existing conversation. If AGY selects a
+  different native conversation during startup, the wrapper stops that turn
+  when the native hook and status line confirm the mismatch. Use `/resume` in
+  the open terminal to select the requested conversation, or quit and
+  relaunch with the correct ID. Native utility and print commands pass
+  through to `agy` with their original arguments.
 - The native `--dangerously-skip-permissions` flag explicitly selects native
   approval bypass. Starting with v0.1.1, managed interactive launches also
   accept `--name` for the roster name and `-yolo` or `--yolo` for native approval
