@@ -116,7 +116,16 @@ func RunInteractive(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(directory)
+	owned, err := inspectGuardedDirectoryIn(cache, directory)
+	if err != nil {
+		return err
+	}
+	anchor, err := owned.open()
+	if err != nil {
+		return err
+	}
+	defer anchor.Close()
+	defer owned.remove(anchor)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -210,7 +219,7 @@ func RunInteractive(ctx context.Context, args []string) error {
 		// interactive startup prompt so the stock editor remains untouched.
 		plan.Args = append([]string{"--prompt-interactive", "Initialize the Sessionbus peer listener for this conversation. Reply briefly when ready."}, plan.Args...)
 	}
-	command, guard, err := guardedCommand(self, plan.Path, plan.Args, owner.lock != nil, directory, hooks.Path, mcpEndpoint.Path)
+	command, guard, err := guardedCommand(self, plan.Path, plan.Args, owner.lock != nil, &owned, hooks.Path, mcpEndpoint.Path)
 	if err != nil {
 		return err
 	}

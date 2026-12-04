@@ -151,7 +151,7 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	if err != nil {
 		return result, err
 	}
-	command, guard, err := guardedCommand(self, executable, args, true, "", p.endpoint.Path)
+	command, guard, err := guardedCommand(self, executable, args, true, nil, p.endpoint.Path)
 	if err != nil {
 		return result, err
 	}

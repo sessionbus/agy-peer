@@ -38,15 +38,8 @@ type launchGuard struct {
 	control *net.UnixConn
 }
 
-func guardedCommand(self, native string, args []string, inheritedLock bool, directory string, paths ...string) (*exec.Cmd, *launchGuard, error) {
-	settings := guardSettings{InheritedLock: inheritedLock}
-	if directory != "" {
-		data, err := inspectGuardedDirectory(directory)
-		if err != nil {
-			return nil, nil, err
-		}
-		settings.Directory = &data
-	}
+func guardedCommand(self, native string, args []string, inheritedLock bool, directory *guardedDirectory, paths ...string) (*exec.Cmd, *launchGuard, error) {
+	settings := guardSettings{InheritedLock: inheritedLock, Directory: directory}
 	child, control, err := guardSocketPair()
 	if err != nil {
 		return nil, nil, err
@@ -97,7 +90,7 @@ func RunGuard(ctx context.Context, args []string) error {
 			return err
 		}
 		defer anchor.Close()
-		defer settings.Directory.remove()
+		defer settings.Directory.remove(anchor)
 	}
 	defer removeOwnedSockets(settings.Sockets)
 	unix.CloseOnExec(guardFD)
