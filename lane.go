@@ -261,7 +261,7 @@ func configureSession(ctx context.Context, client *acpClient, id string, opened 
 			available = available || item.ID == mode
 		}
 		if !available {
-			return fmt.Errorf("AGY did not advertise requested mode %q", mode)
+			return fmt.Errorf("unsupported value permission_mode=%s", mode)
 		}
 		if err := client.call(ctx, "session/set_mode", map[string]string{"sessionId": id, "modeId": mode}, nil); err != nil {
 			return err

@@ -93,6 +93,14 @@ to arm the listener. Pending input belongs to the conversation that accepted
 it. Quitting the managed terminal retires its attachment. Plain `agy` has no
 managed attachment.
 
+On Linux with AGY 1.5.24, Esc can leave accepted messages waiting in the
+managed peer until you continue in the same conversation. Check the
+conversation before resending. Messages sent in quick succession just after
+a turn may appear out of order in AGY's history when one arrives through the
+listener and the other through a native hook. If the launcher dies and its
+guard closes the stock terminal, relaunch with `--resume UUID` to open the
+saved conversation.
+
 ## Managed lanes
 
 Call `describe` with `product: "agy-peer"` for the installed worker's contract.
@@ -132,11 +140,16 @@ Preserve the delivery ID and check the recipient before resending.
 
 ### Known native ACP limitation
 
-With AGY 1.5.20 and 1.5.23, a native tool denial can leave a concurrent correction
-pending and the lane Run stuck. Use Sessionbus `interrupt`, then `wait` for the
+With AGY 1.5.20, 1.5.23, and 1.5.24, a native tool denial can leave a concurrent
+correction pending and the lane Run stuck. Use Sessionbus `interrupt`, then `wait` for the
 Run's `interrupted` result and native stop reason `cancelled`. This ends the
 native task. Check the conversation and any effects before manually resending.
 See [the reproduction and evidence](https://github.com/sessionbus/agy-peer/blob/main/DESIGN.md#native-acp-permission-denial-with-a-concurrent-prompt).
+
+On Linux with AGY 1.5.24, a correction already submitted to ACP can persist
+in native history after an interrupt. It can affect the next explicit run
+or incoming message that starts work. The native `cancelled` result confirms
+the current work stopped.
 
 ## Check or remove an installation
 
