@@ -72,6 +72,8 @@ type interactiveOwner struct {
 	retryAt      time.Time
 	wakeUntil    time.Time
 	status       nativeStatus
+	invokedAt    int64
+	workedAt     int64
 	attached     bool
 	switched     bool
 	title        string
@@ -440,12 +442,22 @@ func (o *interactiveOwner) hook(req hookRequest) (map[string]any, *hookDelivery)
 	}
 	if req.Event == "Stop" {
 		o.busy = false
+		o.invokedAt, o.workedAt = 0, 0
 		if err := o.flushIdleLocked(); err != nil {
 			fmt.Fprintln(os.Stderr, "AGY Sessionbus mailbox:", err)
 		}
 		return output, nil
 	}
 
+	if req.Event == "PostInvocation" && !o.busy && o.workedAt != 0 {
+		// Native idle already ended this phase. A delayed post hook cannot
+		// make it busy again or claim messages for that invocation.
+		o.invokedAt, o.workedAt = 0, 0
+		return output, nil
+	}
+	if req.Event == "PreInvocation" || !o.busy {
+		o.invokedAt, o.workedAt = monotonicStatusTime(), 0
+	}
 	o.busy = true
 	o.wakeUntil = time.Time{}
 	var steps []map[string]any

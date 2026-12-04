@@ -21,12 +21,21 @@ const statusCommandFilename = "statusline-command"
 type nativeStatus struct {
 	ConversationID *string `json:"conversation_id"`
 	Title          *string `json:"conversation_title,omitempty"`
+	AgentState     string  `json:"agent_state,omitempty"`
 	ObservedAt     int64   `json:"observed_at,omitempty"`
+}
+
+func monotonicStatusTime() int64 {
+	var now unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &now) != nil {
+		return 0
+	}
+	return now.Nano()
 }
 
 // Keep native statusline presentation and invoke the existing user command
 // with its original payload when one is enabled. Only the private identity
-// fields the owner uses are recorded separately.
+// and lifecycle fields the owner uses are recorded separately.
 func configureStatusline(directory, executable, userSettings string) error {
 	path := filepath.Join(directory, "settings.json")
 	local, err := os.ReadFile(path)
@@ -83,8 +92,7 @@ func mergeStatusline(settings map[string]json.RawMessage, raw json.RawMessage) {
 }
 
 func RunStatusline(ctx context.Context, directory string, input io.Reader, output io.Writer) error {
-	var started unix.Timespec
-	clockErr := unix.ClockGettime(unix.CLOCK_MONOTONIC, &started)
+	started := monotonicStatusTime()
 	body, err := io.ReadAll(io.LimitReader(input, maxACPFrame+1))
 	if err != nil {
 		return err
@@ -93,10 +101,10 @@ func RunStatusline(ctx context.Context, directory string, input io.Reader, outpu
 		return errors.New("AGY statusline payload exceeds size limit")
 	}
 	var status nativeStatus
-	if clockErr == nil && json.Unmarshal(body, &status) == nil && status.valid() {
+	if started != 0 && json.Unmarshal(body, &status) == nil && status.valid() {
 		// Native continues rendering after owner exit or a failed observation.
 		// Keeping this best effort also keeps the user's statusline available.
-		status.ObservedAt = started.Nano()
+		status.ObservedAt = started
 		_ = publishNativeStatus(directory, status)
 	}
 	original, err := os.ReadFile(filepath.Join(directory, statusCommandFilename))

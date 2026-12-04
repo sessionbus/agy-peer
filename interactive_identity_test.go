@@ -5,6 +5,7 @@ package agy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -251,7 +252,7 @@ func TestStatuslineRunsIdentityCallbackWithDefaultDisplayDisabled(t *testing.T) 
 func TestStatuslinePublishesOnlyNewerValidIdentity(t *testing.T) {
 	dir := t.TempDir()
 	id, later := testConversation, nextConversation
-	validBody := strings.NewReader(`{"conversation_id":"` + later + `","conversation_title":"Latest"}`)
+	validBody := strings.NewReader(`{"conversation_id":"` + later + `","conversation_title":"Latest","agent_state":"tool_use"}`)
 	if err := RunStatusline(t.Context(), dir, validBody, os.Stdout); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +265,78 @@ func TestStatuslinePublishesOnlyNewerValidIdentity(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join(dir, statusFilename))
 	var status nativeStatus
 	if err != nil || json.Unmarshal(body, &status) != nil || !status.valid() || *status.ConversationID != later ||
-		status.ObservedAt <= 0 || status.Title == nil || *status.Title != "Latest" {
+		status.ObservedAt <= 0 || status.Title == nil || *status.Title != "Latest" || status.AgentState != "tool_use" {
 		t.Fatalf("stale or invalid callback won: %s (%v)", body, err)
 	}
+}
+
+func TestNativeIdleRecoversMissedStopWithCurrentPhaseEvidence(t *testing.T) {
+	dir := t.TempDir()
+	path := t.TempDir()
+	o := &interactiveOwner{
+		ctx: t.Context(), directory: dir, id: testConversation, peer: &kit.Peer{},
+		busy: true, invokedAt: 100, lease: &watchLease{path: path},
+		queue: []string{"owned-before-interrupt"}, queuedBytes: len("owned-before-interrupt"),
+	}
+	if err := os.WriteFile(filepath.Join(path, "ready"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	observe := func(state string, stamp int64) {
+		t.Helper()
+		if err := publishNativeStatus(dir, nativeStatus{
+			ConversationID: &o.id, AgentState: state, ObservedAt: stamp,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		o.observeStatusLocked()
+		if err := o.flushIdleLocked(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	observe("working", 99)
+	observe("idle", 101)
+	if !o.busy || o.workedAt != 0 {
+		t.Fatal("an idle without current work released the pending input")
+	}
+	observe("tool_use", 102)
+	observe("reviewing", 104)
+	observe("idle", 103)
+	if !o.busy || len(o.queue) != 1 {
+		t.Fatal("a pending review or stale idle released the pending input")
+	}
+
+	observe("idle", 105)
+	delivery := filepath.Join(path, "delivery")
+	if body, err := os.ReadFile(delivery); err != nil || string(body) != "owned-before-interrupt" ||
+		o.busy || len(o.queue) != 0 {
+		t.Fatalf("current idle did not release the retained input once: %q, %v", body, err)
+	}
+	if err := os.Remove(delivery); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.flushIdleLocked(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(delivery); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the same observed phase replayed its delivery: %v", err)
+	}
+
+	o.queue, o.queuedBytes = []string{"next-input"}, len("next-input")
+	input := hookInput{ConversationID: o.id}
+	out, claim := o.hook(hookRequest{Event: "PostInvocation", Input: input})
+	if o.busy || len(out) != 0 || claim != nil {
+		t.Fatal("a late post hook restarted the recovered phase")
+	}
+	out, claim = o.hook(hookRequest{Event: "PostInvocation", Input: input})
+	if !o.busy || claim == nil || !strings.Contains(encodeHook(t, out), "next-input") {
+		t.Fatal("idle recovery disabled the later missed-Pre fallback")
+	}
+	o.finishHook(claim, true)
+	o.queue, o.queuedBytes = []string{"later-input"}, len("later-input")
+	out, claim = o.hook(hookRequest{Event: "PreInvocation", Input: input})
+	if !o.busy || o.workedAt != 0 || claim == nil || !strings.Contains(encodeHook(t, out), "later-input") {
+		t.Fatal("the next invocation could not accept its retained input")
+	}
+	o.finishHook(claim, true)
 }
