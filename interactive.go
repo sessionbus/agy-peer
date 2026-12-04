@@ -116,7 +116,16 @@ func RunInteractive(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(directory)
+	owned, err := inspectGuardedDirectoryIn(cache, directory)
+	if err != nil {
+		return err
+	}
+	anchor, err := owned.open()
+	if err != nil {
+		return err
+	}
+	defer anchor.Close()
+	defer owned.remove(anchor)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -210,7 +219,7 @@ func RunInteractive(ctx context.Context, args []string) error {
 		// interactive startup prompt so the stock editor remains untouched.
 		plan.Args = append([]string{"--prompt-interactive", "Initialize the Sessionbus peer listener for this conversation. Reply briefly when ready."}, plan.Args...)
 	}
-	command, guard, err := guardedCommand(self, plan.Path, plan.Args, owner.lock != nil, hooks.Path, mcpEndpoint.Path)
+	command, guard, err := guardedCommand(self, plan.Path, plan.Args, owner.lock != nil, &owned, hooks.Path, mcpEndpoint.Path)
 	if err != nil {
 		return err
 	}
@@ -405,7 +414,20 @@ func (o *interactiveOwner) hook(req hookRequest) (map[string]any, *hookDelivery)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.observeStatusLocked()
-	if o.closed || (o.expectedID != "" && o.expectedID != id) || (o.id != "" && o.id != id) ||
+	if o.closed {
+		return output, nil
+	}
+	if req.Event == "PreInvocation" && !o.attached && o.expectedID != "" && o.expectedID != id &&
+		o.status.ConversationID != nil && *o.status.ConversationID == id {
+		// Native can fall back to a new conversation after a failed resume.
+		// Stop only a turn for the UUID the stock terminal currently reports.
+		output["terminationBehavior"] = "terminate"
+		output["injectSteps"] = []map[string]any{{"errorMessage": map[string]string{
+			"userMessage": fmt.Sprintf("AGY opened conversation %s instead of the requested %s. Use /resume to select the original conversation or quit and relaunch with its ID.", id, o.expectedID),
+		}}}
+		return output, nil
+	}
+	if (o.expectedID != "" && o.expectedID != id) || (o.id != "" && o.id != id) ||
 		(o.status.ConversationID != nil && *o.status.ConversationID != id) {
 		// A process-scoped plugin may also see a native child conversation.
 		// A different UUID cannot inherit the bound peer's inbox.

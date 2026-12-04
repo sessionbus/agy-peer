@@ -245,3 +245,8 @@ model reaction to the correction. Evidence is in `events3.log` and
 On December 3, 2026, the owner accepted this known limitation for the
 initial `agy-peer` release. The released runtime source is the implementation
 tested at `78d7aa5`. The 1.5.23 retest covers this native ACP case.
+
+On December 4, the pre-permission timing reproduced on AGY 1.5.24. After
+the native denial, the second prompt remained pending for the full 45-second
+window. One explicit `session/cancel` produced its correlated `cancelled`
+response. Neither expected model response marker appeared.

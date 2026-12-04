@@ -151,7 +151,7 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	if err != nil {
 		return result, err
 	}
-	command, guard, err := guardedCommand(self, executable, args, true, p.endpoint.Path)
+	command, guard, err := guardedCommand(self, executable, args, true, nil, p.endpoint.Path)
 	if err != nil {
 		return result, err
 	}
@@ -176,6 +176,9 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 		AgentCapabilities struct {
 			LoadSession         bool                       `json:"loadSession"`
 			SessionCapabilities map[string]json.RawMessage `json:"sessionCapabilities"`
+			PromptCapabilities  struct {
+				EmbeddedContext bool `json:"embeddedContext"`
+			} `json:"promptCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 	if err = client.call(ctx, "initialize", map[string]any{
@@ -185,6 +188,9 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	}
 	if init.ProtocolVersion != 1 || init.AgentInfo.Name != "Antigravity ACP Server" {
 		return result, errors.New("ACP initialize did not identify Antigravity")
+	}
+	if !init.AgentCapabilities.PromptCapabilities.EmbeddedContext {
+		return result, errors.New("AGY ACP embedded context is required for Sessionbus lane messages")
 	}
 	method := "session/new"
 	params := map[string]any{"cwd": cwd, "mcpServers": []any{map[string]any{
@@ -255,7 +261,7 @@ func configureSession(ctx context.Context, client *acpClient, id string, opened 
 			available = available || item.ID == mode
 		}
 		if !available {
-			return fmt.Errorf("AGY did not advertise requested mode %q", mode)
+			return fmt.Errorf("unsupported value permission_mode=%s", mode)
 		}
 		if err := client.call(ctx, "session/set_mode", map[string]string{"sessionId": id, "modeId": mode}, nil); err != nil {
 			return err

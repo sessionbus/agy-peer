@@ -51,6 +51,11 @@ settings. If native plugin installation fails, resolve the native error and
 re-run the installer. The binary replacement runs only after native plugin
 installation succeeds. The native plugin includes the `sessionbus` skill.
 
+To advertise AGY in the Sessionbus host roster, add `agy-peer` to the
+daemon's existing `SESSIONBUS_PRODUCTS` list and restart the daemon. The
+daemon uses its own PATH for direct `describe` and `spawn` requests.
+[Configure advertised products](https://github.com/sessionbus/sessionbus#configure-advertised-products).
+
 ## Interactive use
 
 ```sh
@@ -66,8 +71,12 @@ agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
   `--`.
 - `--resume UUID` selects the same native conversation as `--conversation UUID`.
   Starting with v0.1.1, the launcher forwards both spellings as `--conversation`.
-  AGY's native `-r` also selects an existing conversation. Native utility and
-  print commands pass through to `agy` with their original arguments.
+  AGY's native `-r` also selects an existing conversation. If AGY selects a
+  different native conversation during startup, the wrapper stops that turn
+  when the native hook and status line confirm the mismatch. Use `/resume` in
+  the open terminal to select the requested conversation, or quit and
+  relaunch with the correct ID. Native utility and print commands pass
+  through to `agy` with their original arguments.
 - The native `--dangerously-skip-permissions` flag explicitly selects native
   approval bypass. Starting with v0.1.1, managed interactive launches also
   accept `--name` for the roster name and `-yolo` or `--yolo` for native approval
@@ -89,6 +98,14 @@ to arm the listener. Pending input belongs to the conversation that accepted
 it. Quitting the managed terminal retires its attachment. Plain `agy` has no
 managed attachment.
 
+On Linux with AGY 1.5.24, Esc can leave accepted messages waiting in the
+managed peer until you continue in the same conversation. Check the
+conversation before resending. Messages sent in quick succession just after
+a turn may appear out of order in AGY's history when one arrives through the
+listener and the other through a native hook. If the launcher dies and its
+guard closes the stock terminal, relaunch with `--resume UUID` to open the
+saved conversation.
+
 ## Managed lanes
 
 Call `describe` with `product: "agy-peer"` for the installed worker's contract.
@@ -104,6 +121,11 @@ human approval in the headless lane. Interactive YOLO aliases apply to the
 terminal launch. The Sessionbus lane name identifies the lane on the bus.
 AGY exposes native rename in the TUI. Its documented ACP interface gives
 the adapter no equivalent operation for setting a lane's native title.
+
+Lanes require AGY's ACP embedded context capability. Sessionbus messages use
+an embedded text resource to keep slash-command text literal. The resource
+retains the Sessionbus sender and message ID. AGY still records the outer ACP
+prompt as user input. Ordinary controller Run prompts use native ACP text.
 
 The managed tool takes an `action` and an `arguments` object. For example,
 `{"action":"spawn","arguments":{"product":"agy-peer","name":"agy-review","open":{}}}`
@@ -123,11 +145,16 @@ Preserve the delivery ID and check the recipient before resending.
 
 ### Known native ACP limitation
 
-With AGY 1.5.20 and 1.5.23, a native tool denial can leave a concurrent correction
-pending and the lane Run stuck. Use Sessionbus `interrupt`, then `wait` for the
+With AGY 1.5.20, 1.5.23, and 1.5.24, a native tool denial can leave a concurrent
+correction pending and the lane Run stuck. Use Sessionbus `interrupt`, then `wait` for the
 Run's `interrupted` result and native stop reason `cancelled`. This ends the
 native task. Check the conversation and any effects before manually resending.
 See [the reproduction and evidence](https://github.com/sessionbus/agy-peer/blob/main/DESIGN.md#native-acp-permission-denial-with-a-concurrent-prompt).
+
+On Linux with AGY 1.5.24, a correction already submitted to ACP can persist
+in native history after an interrupt. It can affect the next explicit run
+or incoming message that starts work. The native `cancelled` result confirms
+the current work stopped.
 
 ## Check or remove an installation
 
