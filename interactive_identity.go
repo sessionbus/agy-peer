@@ -99,7 +99,7 @@ func (o *interactiveOwner) acceptLaunchTitle(id string, title *string) {
 		return
 	}
 	if o.launchNativeTitle == "" {
-		o.launchNativeTitle = o.nativeBusTitle(id, native)
+		o.launchNativeTitle = native
 	} else if native != o.launchNativeTitle {
 		o.launchNamedID, o.launchNativeTitle = "", ""
 	}

@@ -5,7 +5,6 @@ package agy
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -102,8 +101,16 @@ func TestInteractiveIdentityRehelloAndReplace(t *testing.T) {
 }
 
 func TestInteractiveLaunchNameSurvivesFirstNativeTitle(t *testing.T) {
-	for _, delayTitle := range []bool{false, true} {
-		t.Run(fmt.Sprintf("delayed title %t", delayTitle), func(t *testing.T) {
+	for _, test := range []struct {
+		name, title string
+		delay       bool
+	}{
+		{"initial", "Generated title", false},
+		{"delayed", "Generated title", true},
+		{"initial long title", strings.Repeat("x", 129), false},
+		{"delayed long title", strings.Repeat("x", 129), true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			socket, hellos := testIdentitySocket(t)
 			owner := &interactiveOwner{
 				ctx: t.Context(), socket: socket, directory: t.TempDir(), name: "Requested launch name",
@@ -130,8 +137,8 @@ func TestInteractiveLaunchNameSurvivesFirstNativeTitle(t *testing.T) {
 					t.Fatal("hello did not arrive")
 				}
 			}
-			firstTitle := "Generated title"
-			if delayTitle {
+			firstTitle := test.title
+			if test.delay {
 				status(testConversation, nil)
 			} else {
 				status(testConversation, &firstTitle)
