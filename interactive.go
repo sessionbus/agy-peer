@@ -59,28 +59,30 @@ type interactiveOwner struct {
 	socket, expectedID               string
 	groups                           []string
 
-	mu                sync.Mutex
-	lock              *host.SessionLock
-	id                string
-	peer              *kit.Peer
-	guard             *launchGuard
-	lease             *watchLease
-	busy, closed      bool
-	queue             []string
-	queuedBytes       int
-	hookDelivery      *hookDelivery
-	retryAt           time.Time
-	wakeUntil         time.Time
-	status            nativeStatus
-	attached          bool
-	switched          bool
-	title             string
-	launchNamedID     string
-	launchNativeTitle string
-	identityCtx       context.Context
-	stopIdentity      context.CancelFunc
-	retiring          sync.WaitGroup
-	parked            map[string]pendingInput
+	mu                  sync.Mutex
+	lock                *host.SessionLock
+	id                  string
+	peer                *kit.Peer
+	guard               *launchGuard
+	lease               *watchLease
+	busy, closed        bool
+	queue               []string
+	queuedBytes         int
+	hookDelivery        *hookDelivery
+	retryAt             time.Time
+	wakeUntil           time.Time
+	status              nativeStatus
+	attached            bool
+	switched            bool
+	title               string
+	launchNamedID       string
+	launchNativeTitle   string
+	launchTitleObserved bool
+	launchResumed       bool
+	identityCtx         context.Context
+	stopIdentity        context.CancelFunc
+	retiring            sync.WaitGroup
+	parked              map[string]pendingInput
 }
 
 func RunInteractive(ctx context.Context, args []string) error {

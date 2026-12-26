@@ -64,12 +64,12 @@ agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
 ```
 
 - `-n` or `--peer-name` supplies the initial Sessionbus roster name. The
-  wrapper keeps it when AGY first reports a native title for the launch
-  conversation. A subsequent native title change, such as `/rename` after
-  that first title, updates the roster when it fits the Sessionbus name
-  rules. AGY reports the title without identifying how it was assigned.
-  Peers without a
-  roster name remain reachable by native ID or group. `-g` or `--group`
+  wrapper keeps it while AGY reports the initial native title. On explicit
+  resume, a saved untitled conversation can report an empty initial title.
+  A later different native title updates the roster if it fits the Sessionbus
+  name rules. For a fresh conversation, AGY does not distinguish an initial
+  generated title from the first `/rename` when no title has been reported.
+  Peers without a roster name remain reachable by native ID or group. `-g` or `--group`
   accepts comma-separated groups and can be repeated. Put these flags before
   `--`.
 - `--resume UUID` selects the same native conversation as `--conversation UUID`.

@@ -340,3 +340,67 @@ func TestStatuslinePublishesOnlyNewerValidIdentity(t *testing.T) {
 		t.Fatalf("stale or invalid callback won: %s (%v)", body, err)
 	}
 }
+
+func TestInteractiveFirstRenameOfExplicitlyResumedUntitledConversation(t *testing.T) {
+	for _, readyBeforeBind := range []bool{false, true} {
+		name := "after bind"
+		if readyBeforeBind {
+			name = "before bind"
+		}
+		t.Run(name, func(t *testing.T) {
+			socket, hellos := testIdentitySocket(t)
+			owner := &interactiveOwner{
+				ctx: t.Context(), socket: socket, directory: t.TempDir(), name: "Requested launch name",
+				cwd: "/work", groups: []string{"test-group"}, expectedID: testConversation,
+			}
+			t.Cleanup(owner.detach)
+			status := func(title *string) {
+				t.Helper()
+				id := testConversation
+				if err := publishNativeStatus(owner.directory, nativeStatus{ConversationID: &id, Title: title}); err != nil {
+					t.Fatal(err)
+				}
+				owner.mu.Lock()
+				defer owner.mu.Unlock()
+				owner.observeStatusLocked()
+			}
+			if readyBeforeBind {
+				status(nil)
+			}
+			acknowledgedHook(owner, hookRequest{Event: "PreInvocation", Input: hookInput{ConversationID: testConversation}})
+			readHello := func(want string) {
+				t.Helper()
+				select {
+				case got := <-hellos:
+					if got.SessionID != testConversation || got.Name != want {
+						t.Fatalf("hello = %s/%q, want %s/%q", got.SessionID, got.Name, testConversation, want)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("hello did not arrive")
+				}
+			}
+			readHello(owner.name)
+			select {
+			case <-owner.peer.Ready():
+			case <-time.After(2 * time.Second):
+				t.Fatal("test peer did not acknowledge hello")
+			}
+			if !readyBeforeBind {
+				if owner.launchTitleObserved {
+					t.Fatal("unobserved native status established a baseline")
+				}
+				status(nil)
+			}
+			if !owner.launchTitleObserved || owner.launchNativeTitle != "" {
+				t.Fatal("saved untitled conversation did not establish its empty baseline")
+			}
+			firstRename := "First native rename"
+			status(&firstRename)
+			readHello(firstRename)
+			status(nil)
+			if owner.title != firstRename {
+				t.Fatalf("omitted title cleared the renamed peer: %q", owner.title)
+			}
+		})
+	}
+}
