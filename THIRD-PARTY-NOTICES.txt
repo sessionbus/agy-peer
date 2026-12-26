@@ -23,7 +23,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-github.com/sessionbus/peer-common v0.0.0-20261226115834-39758a00aa73
+github.com/sessionbus/peer-common v0.0.0-20261226133025-a2f50ba45947
 ====================================================================
 
 MIT License
