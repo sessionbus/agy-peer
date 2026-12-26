@@ -31,6 +31,10 @@ outcome leaves submission uncertain. Preserve it without automatic resend.
 
 ## Lanes and results
 
+Use the Sessionbus `models` action with `product` and optional `host`
+to get the model IDs for a fresh lane. If the returned state is `available`,
+pass a returned ID unchanged as `open.model` when spawning on that host.
+
 Create a lane with `spawn`, `product`, `name`, and an explicit `open` object.
 Use the selected product's `describe` result for native open options.
 
