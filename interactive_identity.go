@@ -45,8 +45,11 @@ func (o *interactiveOwner) observeStatusLocked() {
 		return
 	}
 	if id == o.id {
-		if o.peer != nil && status.Title != nil {
-			title := o.titleForStatus(id, status.Title)
+		if o.peer != nil {
+			title := o.title
+			if status.Title != nil {
+				title = o.titleForStatus(id, status.Title)
+			}
 			if title != o.title {
 				ctx, cancel := context.WithTimeout(o.ctx, 750*time.Millisecond)
 				err := o.peer.Rehello(ctx, title, o.identityInfo())
@@ -84,24 +87,31 @@ func (o *interactiveOwner) titleForStatus(id string, title *string) string {
 	if title != nil {
 		native = strings.TrimSpace(*title)
 	}
-	if id == o.launchNamedID && (native == "" || o.launchNativeTitle == "" || native == o.launchNativeTitle) {
+	if id == o.launchNamedID && (native == "" || !o.launchTitleObserved || native == o.launchNativeTitle) {
 		return o.name
 	}
 	return o.nativeBusTitle(id, native)
 }
 
 func (o *interactiveOwner) acceptLaunchTitle(id string, title *string) {
-	if id != o.launchNamedID || title == nil {
+	if id != o.launchNamedID {
 		return
 	}
-	native := strings.TrimSpace(*title)
-	if native == "" {
-		return
+	var native string
+	if title != nil {
+		native = strings.TrimSpace(*title)
 	}
-	if o.launchNativeTitle == "" {
-		o.launchNativeTitle = native
-	} else if native != o.launchNativeTitle {
+	if !o.launchTitleObserved {
+		// An explicit resume can load a saved conversation with no title.
+		// A matching native status establishes that empty baseline. Fresh
+		// conversations can still be waiting for their first generated title.
+		if native == "" && (!o.launchResumed || o.status.ConversationID == nil || *o.status.ConversationID != id) {
+			return
+		}
+		o.launchNativeTitle, o.launchTitleObserved = native, true
+	} else if native != "" && native != o.launchNativeTitle {
 		o.launchNamedID, o.launchNativeTitle = "", ""
+		o.launchTitleObserved, o.launchResumed = false, false
 	}
 }
 
@@ -224,6 +234,7 @@ func (o *interactiveOwner) bindLocked(id string) (err error) {
 	o.id, o.title, o.peer, o.lock = id, title, peer, lock
 	if namedLaunch {
 		o.launchNamedID = id
+		o.launchResumed = o.expectedID == id
 	}
 	o.acceptLaunchTitle(id, nativeTitle)
 	o.identityCtx, o.stopIdentity = context.WithCancel(o.ctx)
