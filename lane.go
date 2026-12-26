@@ -21,6 +21,7 @@ import (
 )
 
 const openTimeout = 35 * time.Second
+const laneMCPServer = "sessionbus"
 
 var laneOptions = []host.ArgumentRule{
 	{Name: "--add-dir", TakesValue: true},
@@ -192,21 +193,10 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	if !init.AgentCapabilities.PromptCapabilities.EmbeddedContext {
 		return result, errors.New("AGY ACP embedded context is required for Sessionbus lane messages")
 	}
-	method := "session/new"
-	params := map[string]any{"cwd": cwd, "mcpServers": []any{map[string]any{
-		"name": "sessionbus", "command": self, "args": []string{"__mcp"},
-		"env": []map[string]string{{"name": endpointEnv, "value": p.endpoint.Path}},
-	}}}
-	if id := request.ResumeSessionID; id != "" {
-		switch {
-		case init.AgentCapabilities.SessionCapabilities["resume"] != nil:
-			method = "session/resume"
-		case init.AgentCapabilities.LoadSession:
-			method = "session/load"
-		default:
-			return result, errors.New("AGY does not advertise native session resume")
-		}
-		params["sessionId"] = id
+	method, params, err := laneSessionRequest(cwd, self, p.endpoint.Path, request.ResumeSessionID,
+		init.AgentCapabilities.SessionCapabilities["resume"] != nil, init.AgentCapabilities.LoadSession)
+	if err != nil {
+		return result, err
 	}
 	var opened acpSession
 	if err = client.call(ctx, method, params, &opened); err != nil {
@@ -252,6 +242,32 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	}
 	p.id, p.opened = id, true
 	return kit.OpenResult{SessionID: id}, nil
+}
+
+func laneSessionRequest(cwd, executable, endpoint, resumeID string, canResume, canLoad bool) (string, map[string]any, error) {
+	method := "session/new"
+	params := map[string]any{
+		"cwd": cwd,
+		"mcpServers": []map[string]any{{
+			"name": laneMCPServer, "command": executable, "args": []string{"__mcp"},
+			"env": []map[string]string{{"name": endpointEnv, "value": endpoint}},
+		}},
+		// AGY 1.5.26 and later default client MCP servers to lazy loading.
+		// The owned tool needs its direct ACP permission identity.
+		"_meta": map[string]any{"antigravity": map[string]any{"eagerMcpServers": []string{laneMCPServer}}},
+	}
+	if resumeID != "" {
+		switch {
+		case canResume:
+			method = "session/resume"
+		case canLoad:
+			method = "session/load"
+		default:
+			return "", nil, errors.New("AGY does not advertise native session resume")
+		}
+		params["sessionId"] = resumeID
+	}
+	return method, params, nil
 }
 
 func configureSession(ctx context.Context, client *acpClient, id string, opened acpSession, options kit.OpenOptions) error {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,62 @@ import (
 var testLaneDelivery = kit.DeliveryRequest{
 	MessageID: "message-test", From: kit.DeliverySource{Product: "test", SessionID: "test@host"},
 	Body: "update the active task",
+}
+
+func TestLaneSessionRequestKeepsOnlyManagedServerEager(t *testing.T) {
+	for _, tc := range []struct {
+		method, id string
+		canResume  bool
+		canLoad    bool
+	}{
+		{method: "session/new"},
+		{method: "session/resume", id: testConversation, canResume: true, canLoad: true},
+		{method: "session/load", id: testConversation, canLoad: true},
+		{id: testConversation},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			method, params, err := laneSessionRequest("/work", "/agy-peer", "/lane.sock", tc.id, tc.canResume, tc.canLoad)
+			if tc.method == "" {
+				if err == nil {
+					t.Fatal("resumed without a native capability")
+				}
+				return
+			}
+			if err != nil || method != tc.method {
+				t.Fatalf("method = %q, err = %v", method, err)
+			}
+			data, err := json.Marshal(params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var request struct {
+				Cwd, SessionID string
+				Meta           struct {
+					Antigravity struct {
+						EagerMCPServers []string
+					}
+				} `json:"_meta"`
+				MCPServers []struct {
+					Name, Command string
+					Args          []string
+					Env           []struct{ Name, Value string }
+				}
+			}
+			if err := json.Unmarshal(data, &request); err != nil {
+				t.Fatal(err)
+			}
+			if request.Cwd != "/work" || request.SessionID != tc.id || len(request.MCPServers) != 1 ||
+				!slices.Equal(request.Meta.Antigravity.EagerMCPServers, []string{"sessionbus"}) {
+				t.Fatalf("unexpected ACP open request: %s", data)
+			}
+			server := request.MCPServers[0]
+			if server.Name != "sessionbus" || server.Command != "/agy-peer" ||
+				!slices.Equal(server.Args, []string{"__mcp"}) || len(server.Env) != 1 ||
+				server.Env[0].Name != endpointEnv || server.Env[0].Value != "/lane.sock" {
+				t.Fatalf("unexpected managed server: %s", data)
+			}
+		})
+	}
 }
 
 func TestSteerRemainsOpenAcrossEarlierNativePromptTerminals(t *testing.T) {

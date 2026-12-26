@@ -21,6 +21,7 @@ func TestPermissionApprovalRequiresAnActiveOwnedSessionAndExactTool(t *testing.T
 		{"another session", "deadbeef", allowed, options, false, false},
 		{"human title cannot authorize", testConversation, `"toolCall":{"title":"mcp_sessionbus_sessionbus"}`, options, false, true},
 		{"other tool cancels", testConversation, `"toolCall":{"name":"run_command"}`, options, false, true},
+		{"generic MCP dispatcher cancels", testConversation, `"toolCall":{"name":"call_mcp_tool"}`, options, false, true},
 		{"persistent grant cancels", testConversation, allowed, `"options":[{"optionId":"always","kind":"allow_always"}]`, false, true},
 		{"duplicate option cancels", testConversation, allowed, `"options":[{"optionId":"same","kind":"allow_once"},{"optionId":"same","kind":"allow_always"}]`, false, true},
 		{"multiple one-time choices cancel", testConversation, allowed, `"options":[{"optionId":"one","kind":"allow_once"},{"optionId":"two","kind":"allow_once"}]`, false, true},

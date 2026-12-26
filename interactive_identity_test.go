@@ -5,6 +5,7 @@ package agy
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -98,6 +99,70 @@ func TestInteractiveIdentityRehelloAndReplace(t *testing.T) {
 	}
 	status(nextConversation, nil)
 	assertHello(nextConversation, "")
+}
+
+func TestInteractiveLaunchNameSurvivesFirstNativeTitle(t *testing.T) {
+	for _, delayTitle := range []bool{false, true} {
+		t.Run(fmt.Sprintf("delayed title %t", delayTitle), func(t *testing.T) {
+			socket, hellos := testIdentitySocket(t)
+			owner := &interactiveOwner{
+				ctx: t.Context(), socket: socket, directory: t.TempDir(), name: "Requested launch name",
+				cwd: "/work", groups: []string{"test-group"},
+			}
+			t.Cleanup(owner.detach)
+			status := func(id string, title *string) {
+				t.Helper()
+				if err := publishNativeStatus(owner.directory, nativeStatus{ConversationID: &id, Title: title}); err != nil {
+					t.Fatal(err)
+				}
+				owner.mu.Lock()
+				defer owner.mu.Unlock()
+				owner.observeStatusLocked()
+			}
+			hello := func(id, name string) {
+				t.Helper()
+				select {
+				case got := <-hellos:
+					if got.SessionID != id || got.Name != name {
+						t.Fatalf("got hello %s %q, want %s %q", got.SessionID, got.Name, id, name)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("hello did not arrive")
+				}
+			}
+			firstTitle := "Generated title"
+			if delayTitle {
+				status(testConversation, nil)
+			} else {
+				status(testConversation, &firstTitle)
+			}
+			acknowledgedHook(owner, hookRequest{Event: "PreInvocation", Input: hookInput{ConversationID: testConversation}})
+			hello(testConversation, owner.name)
+			select {
+			case <-owner.peer.Ready():
+			case <-time.After(2 * time.Second):
+				t.Fatal("test peer did not acknowledge hello")
+			}
+			blank := " "
+			status(testConversation, &blank)
+			status(testConversation, &firstTitle)
+			status(testConversation, &firstTitle)
+			if owner.title != owner.name || owner.launchNativeTitle != firstTitle {
+				t.Fatalf("first native title changed the launch name to %q", owner.title)
+			}
+			otherTitle := "Another conversation"
+			status(nextConversation, &otherTitle)
+			hello(nextConversation, otherTitle)
+			status(testConversation, &firstTitle)
+			hello(testConversation, owner.name)
+			renamed := "Manually renamed"
+			status(testConversation, &renamed)
+			hello(testConversation, renamed)
+			secondRename := "Renamed again"
+			status(testConversation, &secondRename)
+			hello(testConversation, secondRename)
+		})
+	}
 }
 
 func TestInteractiveSetupFailureRollsBackWithoutStoppingGuard(t *testing.T) {
