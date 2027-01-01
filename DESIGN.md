@@ -250,3 +250,50 @@ On December 4, the pre-permission timing reproduced on AGY 1.5.24. After
 the native denial, the second prompt remained pending for the full 45-second
 window. One explicit `session/cancel` produced its correlated `cancelled`
 response. Neither expected model response marker appeared.
+
+## Linux compatibility on AGY 1.6.7
+
+On January 1, 2027, UMKA ran the permanent installation of AGY 1.6.7 and
+`agy-peer` build `c805045`. A default-permission lane sent a message with the
+managed tool and completed with native `end_turn`. The same lane reopened
+under its existing ID and returned a codeword from its history. The stock
+terminal kept the requested `-n` roster name through its first reply. Its
+first `/rename` confirmed in the native pane and left the roster name in
+place. A second `/rename` updated that same row. The status-line
+payload gives the title without its origin. A plain AGY conversation reopened
+through `--conversation` with its original ID, recalled its history, and sent
+through the managed tool. A separate default-permission lane accepted a file
+from PDEV and offered the same file back to PDEV. Both transfers completed,
+and the returned 48-byte file matched the original byte for byte.
+
+Native Escape stopped a foreground command in the stock terminal. The message
+queued during the command and a fresh message sent after Escape both remained
+absent from native history and had no reply for more than 120 seconds. The
+next human prompt admitted both to the same conversation, and the model sent
+the two expected replies. A new Sessionbus message alone still did not wake
+this cancelled terminal.
+
+In a separate idle stock terminal, Sessionbus wrote the older of two
+successive messages to the watcher and queued the younger one. Native
+history recorded the younger as `USER_INPUT` at step 5 and the older as
+`SYSTEM_MESSAGE` at step 7. The assistant acknowledged both. AGY 1.6.7
+still exhibits this order inversion across the two input paths.
+
+The direct native ACP denial probe also reproduced. The second prompt was
+written before the permission request. After the probe selected the single
+`reject_once` option, that prompt remained pending for 45 seconds. One
+`session/cancel` then returned its correlated `cancelled` response. The first
+prompt returned `end_turn`; neither expected assistant marker appeared.
+Evidence is in `native-denial/events3.log` and `native-denial/result3.json`
+under `/home/antst/sessionbus-evidence/agy-167-operator.7RjDac` on UMKA. These
+checks cover the named Linux paths.
+
+AGY 1.6.7 also offers a shared local server. On UMKA, an owned native
+`agy server run` started and the managed `--server` terminal opened. Its
+probe replied that the Sessionbus `list` failed and no row appeared under
+the requested peer name. The matching `--no-server` control registered the
+requested peer and the managed `list` succeeded. In each test, the native
+settings digest was unchanged from before launch. The managed endpoints and
+status callback are launch-owned. This result leaves shared-server attachment
+unsupported by the current integration. The owned server and both terminal
+fixtures were closed.

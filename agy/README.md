@@ -67,8 +67,9 @@ agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
   wrapper keeps it while AGY reports the initial native title. On explicit
   resume, a saved untitled conversation can report an empty initial title.
   A later different native title updates the roster if it fits the Sessionbus
-  name rules. For a fresh conversation, AGY does not distinguish an initial
-  generated title from the first `/rename` when no title has been reported.
+  name rules. When the first `/rename` supplies a fresh conversation's first
+  reported title, the roster can keep the requested launch name. A subsequent
+  different native title updates the same roster entry.
   Peers without a roster name remain reachable by native ID or group. `-g` or `--group`
   accepts comma-separated groups and can be repeated. Put these flags before
   `--`.
@@ -94,6 +95,12 @@ the launch's listener command. AGY's deny and ask rules still take precedence.
 The launcher composes caller-supplied `--settings` and uses AGY's native status
 line callback to observe the current conversation and title.
 
+Run `agy-peer --no-server` on AGY 1.6.7 to use the embedded native server if
+you have configured AGY to attach to a shared server. In the Linux test,
+`agy-peer --server` opened AGY's shared-server terminal but did not register a
+Sessionbus peer or provide a working managed tool. The embedded launch
+registered and completed a managed `list` without changing native settings.
+
 The native listener wakes the same terminal when idle. At a supported native
 invocation during active work, AGY can take queued messages into the current
 task. A conversation selected inside the TUI can require its first invocation
@@ -101,7 +108,7 @@ to arm the listener. Pending input belongs to the conversation that accepted
 it. Quitting the managed terminal retires its attachment. Plain `agy` has no
 managed attachment.
 
-On Linux with AGY 1.5.24, Esc can leave accepted messages waiting in the
+On Linux with AGY 1.5.24 or 1.6.7, Esc can leave accepted messages waiting in the
 managed peer until you continue in the same conversation. Check the
 conversation before resending. Messages sent in quick succession just after
 a turn may appear out of order in AGY's history when one arrives through the
@@ -153,6 +160,8 @@ correction pending and the lane Run stuck. Use Sessionbus `interrupt`, then `wai
 Run's `interrupted` result and native stop reason `cancelled`. This ends the
 native task. Check the conversation and any effects before manually resending.
 See [the reproduction and evidence](https://github.com/sessionbus/agy-peer/blob/main/DESIGN.md#native-acp-permission-denial-with-a-concurrent-prompt).
+A direct native ACP test on AGY 1.6.7 reproduced the pending prompt after a
+tool denial.
 
 On Linux with AGY 1.5.24, a correction already submitted to ACP can persist
 in native history after an interrupt. It can affect the next explicit run
