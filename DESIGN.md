@@ -266,6 +266,13 @@ through the managed tool. A separate default-permission lane accepted a file
 from PDEV and offered the same file back to PDEV. Both transfers completed,
 and the returned 48-byte file matched the original byte for byte.
 
+Native Escape stopped a foreground command in the stock terminal. The message
+queued during the command and a fresh message sent after Escape both remained
+absent from native history and had no reply for more than 120 seconds. The
+next human prompt admitted both to the same conversation, and the model sent
+the two expected replies. A new Sessionbus message alone still did not wake
+this cancelled terminal.
+
 The direct native ACP denial probe also reproduced. The second prompt was
 written before the permission request. After the probe selected the single
 `reject_once` option, that prompt remained pending for 45 seconds. One
