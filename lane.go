@@ -21,6 +21,7 @@ import (
 )
 
 const openTimeout = 35 * time.Second
+const laneMCPServer = "sessionbus"
 
 var laneOptions = []host.ArgumentRule{
 	{Name: "--add-dir", TakesValue: true},
@@ -151,7 +152,7 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	if err != nil {
 		return result, err
 	}
-	command, guard, err := guardedCommand(self, executable, args, true, p.endpoint.Path)
+	command, guard, err := guardedCommand(self, executable, args, true, nil, p.endpoint.Path)
 	if err != nil {
 		return result, err
 	}
@@ -176,6 +177,9 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 		AgentCapabilities struct {
 			LoadSession         bool                       `json:"loadSession"`
 			SessionCapabilities map[string]json.RawMessage `json:"sessionCapabilities"`
+			PromptCapabilities  struct {
+				EmbeddedContext bool `json:"embeddedContext"`
+			} `json:"promptCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 	if err = client.call(ctx, "initialize", map[string]any{
@@ -186,21 +190,13 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	if init.ProtocolVersion != 1 || init.AgentInfo.Name != "Antigravity ACP Server" {
 		return result, errors.New("ACP initialize did not identify Antigravity")
 	}
-	method := "session/new"
-	params := map[string]any{"cwd": cwd, "mcpServers": []any{map[string]any{
-		"name": "sessionbus", "command": self, "args": []string{"__mcp"},
-		"env": []map[string]string{{"name": endpointEnv, "value": p.endpoint.Path}},
-	}}}
-	if id := request.ResumeSessionID; id != "" {
-		switch {
-		case init.AgentCapabilities.SessionCapabilities["resume"] != nil:
-			method = "session/resume"
-		case init.AgentCapabilities.LoadSession:
-			method = "session/load"
-		default:
-			return result, errors.New("AGY does not advertise native session resume")
-		}
-		params["sessionId"] = id
+	if !init.AgentCapabilities.PromptCapabilities.EmbeddedContext {
+		return result, errors.New("AGY ACP embedded context is required for Sessionbus lane messages")
+	}
+	method, params, err := laneSessionRequest(cwd, self, p.endpoint.Path, request.ResumeSessionID,
+		init.AgentCapabilities.SessionCapabilities["resume"] != nil, init.AgentCapabilities.LoadSession)
+	if err != nil {
+		return result, err
 	}
 	var opened acpSession
 	if err = client.call(ctx, method, params, &opened); err != nil {
@@ -248,6 +244,32 @@ func (p *lane) Open(ctx context.Context, request kit.OpenRequest) (result kit.Op
 	return kit.OpenResult{SessionID: id}, nil
 }
 
+func laneSessionRequest(cwd, executable, endpoint, resumeID string, canResume, canLoad bool) (string, map[string]any, error) {
+	method := "session/new"
+	params := map[string]any{
+		"cwd": cwd,
+		"mcpServers": []map[string]any{{
+			"name": laneMCPServer, "command": executable, "args": []string{"__mcp"},
+			"env": []map[string]string{{"name": endpointEnv, "value": endpoint}},
+		}},
+		// AGY 1.5.26 and later default client MCP servers to lazy loading.
+		// The owned tool needs its direct ACP permission identity.
+		"_meta": map[string]any{"antigravity": map[string]any{"eagerMcpServers": []string{laneMCPServer}}},
+	}
+	if resumeID != "" {
+		switch {
+		case canResume:
+			method = "session/resume"
+		case canLoad:
+			method = "session/load"
+		default:
+			return "", nil, errors.New("AGY does not advertise native session resume")
+		}
+		params["sessionId"] = resumeID
+	}
+	return method, params, nil
+}
+
 func configureSession(ctx context.Context, client *acpClient, id string, opened acpSession, options kit.OpenOptions) error {
 	if mode := options.PermissionMode; mode != "" && mode != "default" && mode != opened.Modes.CurrentModeID {
 		available := false
@@ -255,7 +277,7 @@ func configureSession(ctx context.Context, client *acpClient, id string, opened 
 			available = available || item.ID == mode
 		}
 		if !available {
-			return fmt.Errorf("AGY did not advertise requested mode %q", mode)
+			return fmt.Errorf("unsupported value permission_mode=%s", mode)
 		}
 		if err := client.call(ctx, "session/set_mode", map[string]string{"sessionId": id, "modeId": mode}, nil); err != nil {
 			return err

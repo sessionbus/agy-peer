@@ -32,6 +32,8 @@ func TestInteractiveLaunchAliases(t *testing.T) {
 		{name: "delimiter", args: []string{"--", "--yolo", "--name", "literal", "--resume=" + testConversation}, native: []string{"--", "--yolo", "--name", "literal", "--resume=" + testConversation}, groups: `[]`},
 		{name: "native utility", args: []string{"models", "-yolo", "--name=literal", "--resume=" + testConversation}, native: []string{"models", "-yolo", "--name=literal", "--resume=" + testConversation}, pass: true},
 		{name: "native history utility", args: []string{"conversations", "list", "--limit", "3"}, native: []string{"conversations", "list", "--limit", "3"}, pass: true},
+		{name: "native shared server utility", args: []string{"server", "status"}, native: []string{"server", "status"}, pass: true},
+		{name: "native agent view", args: []string{"agentview", "--needs-you"}, native: []string{"agentview", "--needs-you"}, pass: true},
 		{name: "native help", args: []string{"--help", "--name="}, native: []string{"--help", "--name="}, pass: true},
 		{name: "empty name", args: []string{"--name="}, invalid: true},
 		{name: "missing name", args: []string{"--name"}, invalid: true},

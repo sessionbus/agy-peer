@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	kit "github.com/antst/sessionbus/bus/sdk/go"
@@ -33,7 +34,8 @@ type laneRun struct {
 	failure                     error
 	output                      strings.Builder
 	truncated                   bool
-	permissionDenied            bool
+	permissionDenied            bool // No assistant text has followed the latest denial boundary.
+	deniedToolCall              string
 	changed                     chan struct{}
 }
 
@@ -42,22 +44,55 @@ func (r *laneRun) signal() {
 	r.changed = make(chan struct{})
 }
 
-func promptParams(id, text string) map[string]any {
-	return map[string]any{"sessionId": id, "prompt": []map[string]string{{"type": "text", "text": text}}}
+func (r *laneRun) terminalResult() kit.TurnResult {
+	result := kit.TurnResult{
+		Outcome: "completed", Result: r.output.String(),
+		Truncated: r.truncated, NativeStopReason: r.reason,
+	}
+	switch {
+	case r.reason == "cancelled":
+		result.Outcome = "interrupted"
+	case r.reason != "end_turn" || r.failure != nil || r.permissionDenied:
+		result.Outcome = "failed"
+	}
+	return result
+}
+
+func promptParams(id string, content map[string]any) map[string]any {
+	return map[string]any{"sessionId": id, "prompt": []map[string]any{content}}
+}
+
+func deliveryPromptContent(request kit.DeliveryRequest) (map[string]any, error) {
+	if request.MessageID == "" {
+		return nil, errors.New("missing AGY delivery message ID")
+	}
+	text, err := host.RenderNativeMessage(request)
+	if err != nil {
+		return nil, err
+	}
+	// AGY expands slash commands anywhere in ACP text blocks. An embedded
+	// resource carries the same envelope as literal text with its sender.
+	return map[string]any{
+		"type": "resource",
+		"resource": map[string]string{
+			"uri":      "sessionbus:message/" + url.PathEscape(request.MessageID),
+			"mimeType": "text/plain",
+			"text":     text,
+		},
+	}, nil
 }
 
 func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.TurnResult, error) {
-	var text string
+	var content map[string]any
 	if seed.Delivery != nil {
 		var err error
-		text, err = host.RenderNativeMessage(*seed.Delivery)
+		content, err = deliveryPromptContent(*seed.Delivery)
 		if err != nil {
 			return kit.TurnResult{}, errors.Join(err, owner.ReportDelivery(kit.DeliveryReceipt{Disposition: "rejected", Reason: "invalid_input"}, nil))
 		}
-	} else if seed.Text != nil {
-		text = *seed.Text
-	}
-	if strings.TrimSpace(text) == "" {
+	} else if seed.Text != nil && strings.TrimSpace(*seed.Text) != "" {
+		content = map[string]any{"type": "text", "text": *seed.Text}
+	} else {
 		return kit.TurnResult{}, errors.New("AGY lane prompt is empty")
 	}
 	r := &laneRun{owner: owner, changed: make(chan struct{})}
@@ -79,7 +114,7 @@ func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.
 		p.mu.Unlock()
 	}()
 
-	_, reply, err := client.begin(ctx, "session/prompt", promptParams(id, text), func() error {
+	_, reply, err := client.begin(ctx, "session/prompt", promptParams(id, content), func() error {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		// An early interrupt cannot be sent ahead of the original prompt.
@@ -117,14 +152,7 @@ func (p *lane) Run(ctx context.Context, owner *kit.Run, seed kit.RunInput) (kit.
 	for {
 		p.mu.Lock()
 		if r.originalFinished && r.pending == 0 {
-			result := kit.TurnResult{Result: r.output.String(), Truncated: r.truncated, NativeStopReason: r.reason}
-			result.Outcome = "completed"
-			switch {
-			case r.reason == "cancelled":
-				result.Outcome = "interrupted"
-			case r.reason != "end_turn" || r.failure != nil || (r.permissionDenied && result.Result == ""):
-				result.Outcome = "failed"
-			}
+			result := r.terminalResult()
 			err := r.failure
 			p.mu.Unlock()
 			if receiptErr != nil {
@@ -196,7 +224,7 @@ func (p *lane) releaseReply(client *acpClient, reply <-chan acpReply) {
 }
 
 func (p *lane) Deliver(ctx context.Context, request kit.DeliveryRequest, owner *kit.Run) (kit.DeliveryReceipt, error) {
-	text, err := host.RenderNativeMessage(request)
+	content, err := deliveryPromptContent(request)
 	if err != nil {
 		return kit.DeliveryReceipt{Disposition: "rejected", Reason: "invalid_input"}, nil
 	}
@@ -207,7 +235,7 @@ func (p *lane) Deliver(ctx context.Context, request kit.DeliveryRequest, owner *
 		return kit.DeliveryReceipt{}, host.NotRunning()
 	}
 	attempted := false
-	_, reply, err := client.begin(ctx, "session/prompt", promptParams(id, text), func() error {
+	_, reply, err := client.begin(ctx, "session/prompt", promptParams(id, content), func() error {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		// AGY may finish an earlier request while its concurrent prompt
@@ -274,21 +302,45 @@ func (p *lane) receive(method string, raw json.RawMessage) {
 	var update struct {
 		SessionID string `json:"sessionId"`
 		Update    struct {
-			Kind    string          `json:"sessionUpdate"`
-			Content json.RawMessage `json:"content"`
+			Kind       string          `json:"sessionUpdate"`
+			ToolCallID string          `json:"toolCallId"`
+			Status     string          `json:"status"`
+			Content    json.RawMessage `json:"content"`
 		} `json:"update"`
 	}
-	if json.Unmarshal(raw, &update) != nil || update.Update.Kind != "agent_message_chunk" {
+	if json.Unmarshal(raw, &update) != nil {
 		return
 	}
+	event := update.Update
 	var content struct{ Type, Text string }
-	if json.Unmarshal(update.Update.Content, &content) != nil || content.Type != "text" {
+	switch event.Kind {
+	case "agent_message_chunk":
+		if json.Unmarshal(event.Content, &content) != nil || content.Type != "text" || content.Text == "" {
+			return
+		}
+	case "tool_call_update":
+		if event.Status != "failed" || event.ToolCallID == "" {
+			return
+		}
+	default:
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	r := p.active
-	if r == nil || !r.submitted || r.pending == 0 || update.SessionID != p.id || r.truncated {
+	if r == nil || !r.submitted || r.pending == 0 || update.SessionID != p.id {
+		return
+	}
+	if event.Kind == "tool_call_update" {
+		// Native failure confirms the denial after any in-flight text.
+		if r.deniedToolCall == event.ToolCallID {
+			r.permissionDenied = true
+			r.deniedToolCall = ""
+		}
+		return
+	}
+	r.permissionDenied = false
+	if r.truncated {
 		return
 	}
 	available := maxACPFrame - r.output.Len()
@@ -311,6 +363,7 @@ func (p *lane) answer(method string, raw json.RawMessage) (*acpResponse, error) 
 		SessionID string `json:"sessionId"`
 		ToolCall  struct {
 			Name string `json:"name"`
+			ID   string `json:"toolCallId"`
 		} `json:"toolCall"`
 		Options []struct {
 			ID   string `json:"optionId"`
@@ -346,6 +399,7 @@ func (p *lane) answer(method string, raw json.RawMessage) (*acpResponse, error) 
 				outcome = map[string]string{"outcome": "selected", "optionId": selected}
 			} else {
 				run.permissionDenied = true
+				run.deniedToolCall = request.ToolCall.ID
 			}
 		}
 		return map[string]any{"outcome": outcome}, nil

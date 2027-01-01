@@ -45,16 +45,21 @@ func (o *interactiveOwner) observeStatusLocked() {
 		return
 	}
 	if id == o.id {
-		if o.peer != nil && status.Title != nil {
-			title := o.nativeBusTitle(id, *status.Title)
+		if o.peer != nil {
+			title := o.title
+			if status.Title != nil {
+				title = o.titleForStatus(id, status.Title)
+			}
 			if title != o.title {
 				ctx, cancel := context.WithTimeout(o.ctx, 750*time.Millisecond)
 				err := o.peer.Rehello(ctx, title, o.identityInfo())
 				cancel()
-				if err == nil {
-					o.title = title
+				if err != nil {
+					return
 				}
+				o.title = title
 			}
+			o.acceptLaunchTitle(id, status.Title)
 		}
 		return
 	}
@@ -72,6 +77,41 @@ func (o *interactiveOwner) observeStatusLocked() {
 		// selected conversation. Its accepted, unattempted input stays parked.
 		o.parkLocked()
 		o.retireLocked()
+	}
+}
+
+// AGY reports a title without its origin. Keep the requested launch name
+// through the first native title, then follow changes to that native title.
+func (o *interactiveOwner) titleForStatus(id string, title *string) string {
+	var native string
+	if title != nil {
+		native = strings.TrimSpace(*title)
+	}
+	if id == o.launchNamedID && (native == "" || !o.launchTitleObserved || native == o.launchNativeTitle) {
+		return o.name
+	}
+	return o.nativeBusTitle(id, native)
+}
+
+func (o *interactiveOwner) acceptLaunchTitle(id string, title *string) {
+	if id != o.launchNamedID {
+		return
+	}
+	var native string
+	if title != nil {
+		native = strings.TrimSpace(*title)
+	}
+	if !o.launchTitleObserved {
+		// An explicit resume can load a saved conversation with no title.
+		// A matching native status establishes that empty baseline. Fresh
+		// conversations can still be waiting for their first generated title.
+		if native == "" && (!o.launchResumed || o.status.ConversationID == nil || *o.status.ConversationID != id) {
+			return
+		}
+		o.launchNativeTitle, o.launchTitleObserved = native, true
+	} else if native != "" && native != o.launchNativeTitle {
+		o.launchNamedID, o.launchNativeTitle = "", ""
+		o.launchTitleObserved, o.launchResumed = false, false
 	}
 }
 
@@ -116,12 +156,14 @@ func (o *interactiveOwner) bindLocked(id string) (err error) {
 			_ = lock.Close()
 		}
 	}()
-	title := ""
-	if !o.attached {
-		title = o.name
+	var nativeTitle *string
+	if o.status.ConversationID != nil && *o.status.ConversationID == id {
+		nativeTitle = o.status.Title
 	}
-	if o.status.ConversationID != nil && *o.status.ConversationID == id && o.status.Title != nil {
-		title = o.nativeBusTitle(id, *o.status.Title)
+	namedLaunch := !o.attached && o.name != ""
+	title := o.titleForStatus(id, nativeTitle)
+	if namedLaunch {
+		title = o.name
 	}
 	if err := o.validateIdentity(id, title); err != nil {
 		return err
@@ -190,6 +232,11 @@ func (o *interactiveOwner) bindLocked(id string) (err error) {
 		_ = o.lock.Close()
 	}
 	o.id, o.title, o.peer, o.lock = id, title, peer, lock
+	if namedLaunch {
+		o.launchNamedID = id
+		o.launchResumed = o.expectedID == id
+	}
+	o.acceptLaunchTitle(id, nativeTitle)
 	o.identityCtx, o.stopIdentity = context.WithCancel(o.ctx)
 	o.switched, o.attached, o.expectedID = o.attached, true, ""
 	if pending, ok := o.parked[id]; ok {

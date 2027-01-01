@@ -100,6 +100,78 @@ func TestInteractiveIdentityRehelloAndReplace(t *testing.T) {
 	assertHello(nextConversation, "")
 }
 
+func TestInteractiveLaunchNameSurvivesFirstNativeTitle(t *testing.T) {
+	for _, test := range []struct {
+		name, title string
+		delay       bool
+	}{
+		{"initial", "Generated title", false},
+		{"delayed", "Generated title", true},
+		{"initial long title", strings.Repeat("x", 129), false},
+		{"delayed long title", strings.Repeat("x", 129), true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			socket, hellos := testIdentitySocket(t)
+			owner := &interactiveOwner{
+				ctx: t.Context(), socket: socket, directory: t.TempDir(), name: "Requested launch name",
+				cwd: "/work", groups: []string{"test-group"},
+			}
+			t.Cleanup(owner.detach)
+			status := func(id string, title *string) {
+				t.Helper()
+				if err := publishNativeStatus(owner.directory, nativeStatus{ConversationID: &id, Title: title}); err != nil {
+					t.Fatal(err)
+				}
+				owner.mu.Lock()
+				defer owner.mu.Unlock()
+				owner.observeStatusLocked()
+			}
+			hello := func(id, name string) {
+				t.Helper()
+				select {
+				case got := <-hellos:
+					if got.SessionID != id || got.Name != name {
+						t.Fatalf("got hello %s %q, want %s %q", got.SessionID, got.Name, id, name)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("hello did not arrive")
+				}
+			}
+			firstTitle := test.title
+			if test.delay {
+				status(testConversation, nil)
+			} else {
+				status(testConversation, &firstTitle)
+			}
+			acknowledgedHook(owner, hookRequest{Event: "PreInvocation", Input: hookInput{ConversationID: testConversation}})
+			hello(testConversation, owner.name)
+			select {
+			case <-owner.peer.Ready():
+			case <-time.After(2 * time.Second):
+				t.Fatal("test peer did not acknowledge hello")
+			}
+			blank := " "
+			status(testConversation, &blank)
+			status(testConversation, &firstTitle)
+			status(testConversation, &firstTitle)
+			if owner.title != owner.name || owner.launchNativeTitle != firstTitle {
+				t.Fatalf("first native title changed the launch name to %q", owner.title)
+			}
+			otherTitle := "Another conversation"
+			status(nextConversation, &otherTitle)
+			hello(nextConversation, otherTitle)
+			status(testConversation, &firstTitle)
+			hello(testConversation, owner.name)
+			renamed := "Manually renamed"
+			status(testConversation, &renamed)
+			hello(testConversation, renamed)
+			secondRename := "Renamed again"
+			status(testConversation, &secondRename)
+			hello(testConversation, secondRename)
+		})
+	}
+}
+
 func TestInteractiveSetupFailureRollsBackWithoutStoppingGuard(t *testing.T) {
 	socket, hellos := testIdentitySocket(t)
 	t.Setenv(host.LocalKeyEnv, "invalid-local-key-fixture")
@@ -266,5 +338,69 @@ func TestStatuslinePublishesOnlyNewerValidIdentity(t *testing.T) {
 	if err != nil || json.Unmarshal(body, &status) != nil || !status.valid() || *status.ConversationID != later ||
 		status.ObservedAt <= 0 || status.Title == nil || *status.Title != "Latest" {
 		t.Fatalf("stale or invalid callback won: %s (%v)", body, err)
+	}
+}
+
+func TestInteractiveFirstRenameOfExplicitlyResumedUntitledConversation(t *testing.T) {
+	for _, readyBeforeBind := range []bool{false, true} {
+		name := "after bind"
+		if readyBeforeBind {
+			name = "before bind"
+		}
+		t.Run(name, func(t *testing.T) {
+			socket, hellos := testIdentitySocket(t)
+			owner := &interactiveOwner{
+				ctx: t.Context(), socket: socket, directory: t.TempDir(), name: "Requested launch name",
+				cwd: "/work", groups: []string{"test-group"}, expectedID: testConversation,
+			}
+			t.Cleanup(owner.detach)
+			status := func(title *string) {
+				t.Helper()
+				id := testConversation
+				if err := publishNativeStatus(owner.directory, nativeStatus{ConversationID: &id, Title: title}); err != nil {
+					t.Fatal(err)
+				}
+				owner.mu.Lock()
+				defer owner.mu.Unlock()
+				owner.observeStatusLocked()
+			}
+			if readyBeforeBind {
+				status(nil)
+			}
+			acknowledgedHook(owner, hookRequest{Event: "PreInvocation", Input: hookInput{ConversationID: testConversation}})
+			readHello := func(want string) {
+				t.Helper()
+				select {
+				case got := <-hellos:
+					if got.SessionID != testConversation || got.Name != want {
+						t.Fatalf("hello = %s/%q, want %s/%q", got.SessionID, got.Name, testConversation, want)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("hello did not arrive")
+				}
+			}
+			readHello(owner.name)
+			select {
+			case <-owner.peer.Ready():
+			case <-time.After(2 * time.Second):
+				t.Fatal("test peer did not acknowledge hello")
+			}
+			if !readyBeforeBind {
+				if owner.launchTitleObserved {
+					t.Fatal("unobserved native status established a baseline")
+				}
+				status(nil)
+			}
+			if !owner.launchTitleObserved || owner.launchNativeTitle != "" {
+				t.Fatal("saved untitled conversation did not establish its empty baseline")
+			}
+			firstRename := "First native rename"
+			status(&firstRename)
+			readHello(firstRename)
+			status(nil)
+			if owner.title != firstRename {
+				t.Fatalf("omitted title cleared the renamed peer: %q", owner.title)
+			}
+		})
 	}
 }
