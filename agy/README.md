@@ -108,7 +108,7 @@ to arm the listener. Pending input belongs to the conversation that accepted
 it. Quitting the managed terminal retires its attachment. Plain `agy` has no
 managed attachment.
 
-On Linux with AGY 1.5.24, Esc can leave accepted messages waiting in the
+On Linux with AGY 1.6.7, Esc can leave accepted messages waiting in the
 managed peer until you continue in the same conversation. Check the
 conversation before resending. Messages sent in quick succession just after
 a turn may appear out of order in AGY's history when one arrives through the

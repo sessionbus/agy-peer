@@ -273,6 +273,12 @@ next human prompt admitted both to the same conversation, and the model sent
 the two expected replies. A new Sessionbus message alone still did not wake
 this cancelled terminal.
 
+In a separate idle stock terminal, Sessionbus wrote the older of two
+successive messages to the watcher and queued the younger one. Native
+history recorded the younger as `USER_INPUT` at step 5 and the older as
+`SYSTEM_MESSAGE` at step 7. The assistant acknowledged both. AGY 1.6.7
+still exhibits this order inversion across the two input paths.
+
 The direct native ACP denial probe also reproduced. The second prompt was
 written before the permission request. After the probe selected the single
 `reject_once` option, that prompt remained pending for 45 seconds. One
