@@ -67,8 +67,9 @@ agy-peer --resume NATIVE_CONVERSATION_UUID -g peer-dev
   wrapper keeps it while AGY reports the initial native title. On explicit
   resume, a saved untitled conversation can report an empty initial title.
   A later different native title updates the roster if it fits the Sessionbus
-  name rules. For a fresh conversation, AGY does not distinguish an initial
-  generated title from the first `/rename` when no title has been reported.
+  name rules. When the first `/rename` supplies a fresh conversation's first
+  reported title, the roster can keep the requested launch name. A subsequent
+  different native title updates the same roster entry.
   Peers without a roster name remain reachable by native ID or group. `-g` or `--group`
   accepts comma-separated groups and can be repeated. Put these flags before
   `--`.
@@ -153,6 +154,8 @@ correction pending and the lane Run stuck. Use Sessionbus `interrupt`, then `wai
 Run's `interrupted` result and native stop reason `cancelled`. This ends the
 native task. Check the conversation and any effects before manually resending.
 See [the reproduction and evidence](https://github.com/sessionbus/agy-peer/blob/main/DESIGN.md#native-acp-permission-denial-with-a-concurrent-prompt).
+A direct native ACP test on AGY 1.6.7 reproduced the pending prompt after a
+tool denial.
 
 On Linux with AGY 1.5.24, a correction already submitted to ACP can persist
 in native history after an interrupt. It can affect the next explicit run

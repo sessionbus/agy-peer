@@ -250,3 +250,25 @@ On December 4, the pre-permission timing reproduced on AGY 1.5.24. After
 the native denial, the second prompt remained pending for the full 45-second
 window. One explicit `session/cancel` produced its correlated `cancelled`
 response. Neither expected model response marker appeared.
+
+## Linux compatibility on AGY 1.6.7
+
+On January 1, 2027, UMKA ran the permanent installation of AGY 1.6.7 and
+`agy-peer` build `c805045`. A default-permission lane sent a message with the
+managed tool and completed with native `end_turn`. The same lane reopened
+under its existing ID and returned a codeword from its history. The stock
+terminal kept the requested `-n` roster name through its first reply. Its
+first `/rename` confirmed in the native pane and left the roster name in
+place. A second `/rename` updated that same row. The status-line
+payload gives the title without its origin. A plain AGY conversation reopened
+through `--conversation` with its original ID, recalled its history, and sent
+through the managed tool.
+
+The direct native ACP denial probe also reproduced. The second prompt was
+written before the permission request. After the probe selected the single
+`reject_once` option, that prompt remained pending for 45 seconds. One
+`session/cancel` then returned its correlated `cancelled` response. The first
+prompt returned `end_turn`; neither expected assistant marker appeared.
+Evidence is in `native-denial/events3.log` and `native-denial/result3.json`
+under `/home/antst/sessionbus-evidence/agy-167-operator.7RjDac` on UMKA. These
+checks cover the named Linux paths.
