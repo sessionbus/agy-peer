@@ -281,3 +281,12 @@ prompt returned `end_turn`; neither expected assistant marker appeared.
 Evidence is in `native-denial/events3.log` and `native-denial/result3.json`
 under `/home/antst/sessionbus-evidence/agy-167-operator.7RjDac` on UMKA. These
 checks cover the named Linux paths.
+
+AGY 1.6.7 also offers a shared local server. On UMKA, an owned native
+`agy server run` started and the managed `--server` terminal opened. Its
+probe replied that the Sessionbus `list` failed and no row appeared under
+the requested peer name. The matching `--no-server` control registered the
+requested peer and the managed `list` succeeded. The native settings digest
+was identical in both tests. The managed endpoints and status callback are
+launch-owned. This result leaves shared-server attachment unsupported by the
+current integration. The owned server and both terminal fixtures were closed.

@@ -95,6 +95,12 @@ the launch's listener command. AGY's deny and ask rules still take precedence.
 The launcher composes caller-supplied `--settings` and uses AGY's native status
 line callback to observe the current conversation and title.
 
+Run `agy-peer --no-server` on AGY 1.6.7 to use the embedded native server if
+you have configured AGY to attach to a shared server. In the Linux test,
+`agy-peer --server` opened AGY's shared-server terminal but did not register a
+Sessionbus peer or provide a working managed tool. The embedded launch
+registered and completed a managed `list` with the same permissions.
+
 The native listener wakes the same terminal when idle. At a supported native
 invocation during active work, AGY can take queued messages into the current
 task. A conversation selected inside the TUI can require its first invocation
