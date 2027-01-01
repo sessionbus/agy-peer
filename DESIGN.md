@@ -262,7 +262,9 @@ first `/rename` confirmed in the native pane and left the roster name in
 place. A second `/rename` updated that same row. The status-line
 payload gives the title without its origin. A plain AGY conversation reopened
 through `--conversation` with its original ID, recalled its history, and sent
-through the managed tool.
+through the managed tool. A separate default-permission lane accepted a file
+from PDEV and offered the same file back to PDEV. Both transfers completed,
+and the returned 48-byte file matched the original byte for byte.
 
 The direct native ACP denial probe also reproduced. The second prompt was
 written before the permission request. After the probe selected the single
